@@ -65,7 +65,7 @@ fleet-wide capability must not depend on an unversioned third-party tag.
 ### DR-3 — The device host is a dedicated Linux machine, registered with no `machine_pool` row
 
 Emulators need `/dev/kvm`; a USB bus needs a Linux daemon that sees it. The device host is a
-`machine` row with `can_device=true, can_build=false, host_ip` set and NO `machine_pool` row — so
+`machine` row with `can_device=true, can_build=false, max_xells=0, host_ip` set and NO `machine_pool` row — so
 it hosts devices and nothing else, by the existing placement rules, with no new code.
 
 Options considered:

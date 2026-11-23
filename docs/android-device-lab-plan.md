@@ -65,8 +65,8 @@ in the era `docker/zeehive/README.md` describes; Docker Desktop on Windows expos
 Three units, one of them new.
 
 1. **The device host** (new, physical): ONE Linux machine, registered as a `machine` row with
-   `enabled=true, can_device=true, can_build=false`, `host_ip` set, and **no `machine_pool` row**
-   for any project — so the pickers never place a xell on it (a machine with no pool row is "not
+   `enabled=true, can_device=true, can_build=false, max_xells=0`, `host_ip` set, and **no `machine_pool` row**
+   for any project — so the pickers never place a xell on it (`devMachines` inner-joins `machine_pool`, and `pickDevMachine` also refuses when `liveXellCount >= max_xells`; a machine with no pool row is "not
    a dev host for this project" by the existing rule). It runs: the **adb-host** container (USB
    phones + Wi-Fi phones) and, if it has `/dev/kvm`, **emulator** containers. It owns the adb
    keys. Nothing else runs there.
