@@ -1221,21 +1221,20 @@ a.cbox:hover { border-color: var(--accent); }
 .mx-devactions button { font-size: 10px; background: var(--panel2); color: var(--text);
   border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; cursor: pointer; }
 .mx-devactions button:hover:not(:disabled) { border-color: #6fe39a; }
-/* ＋ phone wizard: pick direct vs shared-adb-server, then the fields that mode needs */
-.mx-phonewiz { margin-top: 5px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--panel2); font-size: 10px; display: flex; flex-direction: column; gap: 5px; }
-.mx-wizmodes { display: flex; flex-direction: column; gap: 3px; }
-.mx-wizmodes label { display: flex; gap: 6px; align-items: flex-start; color: var(--muted); cursor: pointer; line-height: 1.35; }
-.mx-wizmodes label.on { color: var(--text); }
-.mx-wizmodes input { margin-top: 1px; }
-.mx-wizrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); line-height: 1.35; }
-.mx-wizrow label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
-.mx-wizrow input { font-size: 10px; font-family: var(--mono, monospace); background: var(--panel); color: var(--text);
-  border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; min-width: 170px; }
-.mx-wizstep { display: inline-flex; width: 14px; height: 14px; border-radius: 50%; align-items: center; justify-content: center;
-  background: rgba(53,196,107,.2); color: #9fe8bd; font-weight: 700; flex: none; }
-.mx-wizdl { color: #9fe8bd; border: 1px solid rgba(53,196,107,.5); border-radius: 5px; padding: 1px 6px; text-decoration: none; }
-.mx-wizdl:hover { background: rgba(53,196,107,.25); }
+/* ＋ phone wizard (a mx-wiz modal): the two "how" option cards, the script list, the scan result */
+.mx-wizopt { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; margin-bottom: 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); cursor: pointer;
+  color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.mx-wizopt.on { border-color: var(--accent); color: var(--text); }
+.mx-wizopt input { margin-top: 3px; flex: none; }
+.mx-wizopt em { color: var(--up); font-style: normal; font-size: 11px; margin-left: 4px; }
+.mx-wizopt code, .mx-wizblurb code, .mx-wizhint code, .mx-wizstored code { font-family: var(--mono, monospace); font-size: 11.5px; }
+.mx-wizlist { margin: 0 0 12px 18px; padding: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.mx-wizlist code { font-family: var(--mono, monospace); font-size: 11.5px; }
+.mx-wiz a.mx-wizgen { text-decoration: none; }
+.mx-wiz .mx-adblist.mx-wizscan { font-size: 12.5px; gap: 6px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--panel2); margin-top: 2px; }
+.mx-wiz .mx-adblist .mx-adbadd { font-size: 12px; padding: 3px 10px; }
 /* the `adb devices` listing under the panel — one row per device with a per-device register button */
 .mx-adblist { margin-top: 5px; display: flex; flex-direction: column; gap: 3px; font-size: 10px; }
 .mx-adberr { color: #ffb4a2; }

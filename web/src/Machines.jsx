@@ -426,6 +426,186 @@ function BootstrapButton({ m, projectId, readiness, onDone, onChanged }) {
   );
 }
 
+// ＋ PHONE — a proper modal wizard (the same shell as the mesh wizard: overlay, rail, body, foot).
+// Two ways a cage can reach a phone, and the human picks one up front instead of learning the
+// difference from a failure later:
+//   shared : the cage dials an adb SERVER on the PC the phone is plugged into (the downloadable
+//            share script runs it). Authorized ONCE on the handset; every xell reuses it. The wizard
+//            scans that server over the adb protocol and registers a serial with one click.
+//   direct : the cage dials the phone's OWN adb address (adb tcpip). Simplest — but adb trusts the
+//            CLIENT KEY and every cage has its own, so the handset asks "Allow?" once per xell.
+// transport 'usb' in the API means "behind a shared adb server", cable or not (lib/devices.js).
+const PHONE_STEPS = {
+  shared: [{ key: 'how', title: 'how' }, { key: 'pc', title: 'set up the PC' }, { key: 'register', title: 'connect & register' }],
+  direct: [{ key: 'how', title: 'how' }, { key: 'register', title: 'phone address' }],
+};
+function PhoneWizard({ m, projectId, onClose, onRegistered }) {
+  const [mode, setMode] = useState('shared');
+  const [i, setI] = useState(0);
+  const [server, setServer] = useState(`${m.is_queenzee_host ? 'host.docker.internal' : (m.host_ip || '')}:5037`);
+  const [addr, setAddr] = useState('');
+  const [serial, setSerial] = useState('');
+  const [scan, setScan] = useState(null);     // { devices, error?, server } from the last scan
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const steps = PHONE_STEPS[mode];
+  const step = steps[Math.min(i, steps.length - 1)];
+  const last = i >= steps.length - 1;
+  const port = Number(server.split(':')[1]) || 5037;
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose?.(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const run = async (fn) => {
+    setBusy(true); setErr(null);
+    try { await fn(); } catch (e) { setErr(e?.error || e?.message || String(e)); } finally { setBusy(false); }
+  };
+  const doScan = () => run(async () => {
+    const r = await getAdbDevices(m.id, projectId, server.trim());
+    setScan(r.ok === false ? { devices: [], error: r.error, server } : { ...r, server });
+  });
+  const registerShared = (ser) => run(async () => {
+    const [h, p] = server.trim().split(':');
+    if (!h || !Number(p)) throw new Error('Enter the adb server as host:port (e.g. host.docker.internal:5037).');
+    const r = await registerDevice({ project: projectId, machine_id: m.id, transport: 'usb', serial: ser, host: h, adb_port: Number(p) });
+    onRegistered?.();
+    if (scan && !scan.error) await doScan();        // flip it to "registered ✓" in place
+    showAlert(`Registered ${r.device?.name}.\n\nA zee reaches it with:\n  ${r.device?.adb_prefix}\n\nThe chip goes green on the next health sweep once the shared adb server lists it as "device".`, { title: 'Phone registered' });
+  });
+  const registerDirect = () => run(async () => {
+    const [a, b] = addr.trim().split(':');
+    const host = b ? a : null;                 // "ip:port" → host a; bare "port" → the machine's host
+    const p = Number(b || a);
+    if (!Number.isInteger(p) || p <= 0) throw new Error("Enter the phone's adb address as host:port (e.g. 10.1.6.205:5555).");
+    const r = await registerDevice({ project: projectId, machine_id: m.id, transport: 'net', adb_port: p, host });
+    onRegistered?.();
+    showAlert(`Registered ${r.device?.name}.\n\nA zee connects with:\n  ${r.device?.connect}\n\nThe FIRST connect from each new xell makes the phone ask "Allow USB debugging?" — someone must tap Allow.`, { title: 'Phone registered' });
+    onClose?.();
+  });
+
+  return (
+    <div className="mx-wizoverlay" data-testid={`phone-wizard-${m.key}`}
+         onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
+      <div className="mx-wiz" role="dialog" aria-modal="true" aria-label={`Add a phone on ${m.key}`}>
+        <div className="mx-wizhead">
+          <span className="mx-wiztitle">📱 Add a phone — {m.key}</span>
+          <button type="button" className="mx-wizclose" title="Close" onClick={() => onClose?.()}>✕</button>
+        </div>
+        <div className="mx-wizrail">
+          {steps.map((st, n) => (
+            <button type="button" key={st.key} className={`mx-wizdot${n === i ? ' on' : ''}${n < i ? ' done' : ''}`}
+                    onClick={() => setI(n)}><b>{n + 1}</b> {st.title}</button>
+          ))}
+        </div>
+        <div className="mx-wizbody">
+          {step.key === 'how' && (
+            <>
+              <div className="mx-wizsteptitle">How should zees reach this phone?</div>
+              <div className="mx-wizblurb">adb trusts the <b>client key</b>, and every xell's cage has its own. That one fact decides the choice.</div>
+              <label className={`mx-wizopt${mode === 'shared' ? ' on' : ''}`} data-testid="phone-mode-shared">
+                <input type="radio" name="phone-mode" checked={mode === 'shared'} onChange={() => { setMode('shared'); setI(0); }} />
+                <span><b>Via a shared adb server on a PC</b> <em>recommended</em><br />
+                  The phone is plugged into (or wirelessly attached to) a PC that runs one adb server for the fleet. You accept
+                  "Allow USB debugging" <b>once</b>; every xell talks to that server. A downloadable script sets the PC up.</span>
+              </label>
+              <label className={`mx-wizopt${mode === 'direct' ? ' on' : ''}`} data-testid="phone-mode-direct">
+                <input type="radio" name="phone-mode" checked={mode === 'direct'} onChange={() => { setMode('direct'); setI(0); }} />
+                <span><b>Direct to the phone's own adb address</b><br />
+                  The cage dials the phone (<code>adb tcpip 5555</code> on the handset). Nothing to run on a PC — but the phone
+                  asks "Allow?" for <b>every new xell</b>, so an unattended zee waits until someone taps it.</span>
+              </label>
+            </>
+          )}
+          {step.key === 'pc' && (
+            <>
+              <div className="mx-wizsteptitle">Set up the PC the phone is plugged into</div>
+              <div className="mx-wizblurb">Download the setup script for that PC's OS and run it. Zeehive generated it with the port and the
+                address cages will dial already filled in — you do not need to know what <code>host.docker.internal</code> is.</div>
+              <div className="mx-wizinrow" style={{ marginBottom: 14 }}>
+                <a className="mx-wizgen" href={adbShareScriptUrl(m.id, 'windows', port)} download>⤓ Windows (.bat)</a>
+                <a className="mx-wizgen" href={adbShareScriptUrl(m.id, 'linux', port)} download>⤓ Linux / macOS (.sh)</a>
+              </div>
+              <div className="mx-wizblurb">The script will:</div>
+              <ol className="mx-wizlist">
+                <li>check <code>adb</code> is installed (and tell you where to get it if not);</li>
+                <li>open TCP {port} in the firewall (Windows: run it once as Administrator);</li>
+                <li>start the adb server listening on all interfaces and <b>keep it running in that window</b> — close the window and the phone goes offline for zees.</li>
+              </ol>
+              <div className="mx-wizblurb">Then: plug the phone in over USB with USB debugging on, and accept <b>"Allow USB debugging?"</b> on the
+                handset, ticking "Always allow from this computer". That is the only time anyone touches the phone.</div>
+              <div className="mx-wizhint">⚠ An adb server reachable over the network is unauthenticated root on every attached phone. Keep the PC on the trusted LAN and stop the script when you are done.</div>
+            </>
+          )}
+          {step.key === 'register' && mode === 'shared' && (
+            <>
+              <div className="mx-wizsteptitle">Connect to the PC's adb server and register the phone</div>
+              <label className="mx-wizfield">
+                <span className="k">adb server <span className="mx-wizstored">— how a cage reaches that PC</span></span>
+                <div className="mx-wizinrow">
+                  <input value={server} placeholder="host.docker.internal:5037" disabled={busy} data-testid="phone-server"
+                         onChange={(e) => setServer(e.target.value)}
+                         onKeyDown={(e) => { if (e.key === 'Enter' && server.includes(':')) doScan(); }} />
+                  <button type="button" className="mx-wizgen" disabled={busy || !server.includes(':')} onClick={doScan} data-testid="phone-scan">{busy ? '⏳' : 'scan'}</button>
+                </div>
+                <span className="mx-wizhint">Prefilled for this machine: <code>host.docker.internal</code> is the queenzee's own host; any other PC is its LAN IP.</span>
+              </label>
+              {scan && (
+                <div className="mx-adblist mx-wizscan" data-testid="phone-scan-result">
+                  {scan.error
+                    ? <div className="mx-adberr">{scan.error}</div>
+                    : scan.devices.length === 0
+                      ? <div className="mx-adbempty">The adb server at {scan.server} answered but lists <b>no devices</b>. Plug the phone in, accept the prompt on the handset, and scan again.</div>
+                      : scan.devices.map((d) => (
+                          <div className="mx-adbrow" key={d.serial}>
+                            <span className={`mx-adbstate s-${d.state}`} title={`adb state: ${d.state}`} />
+                            <span className="mx-adbserial">{d.serial}</span>
+                            <span className="mx-adbkind">{d.state}</span>
+                            {d.registered
+                              ? <span className="mx-adbreg">registered ✓</span>
+                              : <button type="button" className="mx-adbadd" disabled={busy || d.state !== 'device'}
+                                        title={d.state === 'device' ? 'Register this phone' : `adb state '${d.state}' — accept the prompt on the handset first`}
+                                        onClick={() => registerShared(d.serial)}>＋ register</button>}
+                          </div>
+                        ))}
+                </div>
+              )}
+              <label className="mx-wizfield" style={{ marginTop: 14 }}>
+                <span className="k">…or type the serial <span className="mx-wizstored">— exactly as <code>adb devices</code> prints it on that PC</span></span>
+                <div className="mx-wizinrow">
+                  <input value={serial} placeholder="R58M123ABC" disabled={busy} onChange={(e) => setSerial(e.target.value)} />
+                  <button type="button" className="mx-wizgen" disabled={busy || !serial.trim()} onClick={() => registerShared(serial.trim())}>register</button>
+                </div>
+              </label>
+            </>
+          )}
+          {step.key === 'register' && mode === 'direct' && (
+            <>
+              <div className="mx-wizsteptitle">The phone's own adb address</div>
+              <div className="mx-wizblurb">On the handset (via USB once): <code>adb tcpip 5555</code>, then find its Wi-Fi IP. A cage will run <code>adb connect</code> to this address.</div>
+              <label className="mx-wizfield">
+                <span className="k">phone address</span>
+                <input value={addr} placeholder="10.1.6.205:5555" disabled={busy} data-testid="phone-addr" onChange={(e) => setAddr(e.target.value)}
+                       onKeyDown={(e) => { if (e.key === 'Enter' && addr.trim()) registerDirect(); }} />
+                <span className="mx-wizhint">The first connect from each new xell makes the phone ask "Allow USB debugging?" — someone must tap it.</span>
+              </label>
+            </>
+          )}
+          {err && <div className="mx-adberr" style={{ marginTop: 8 }}>{err}</div>}
+        </div>
+        <div className="mx-wizfoot">
+          <button type="button" className="mx-wizback" disabled={busy || i === 0} onClick={() => setI((n) => Math.max(0, n - 1))}>‹ back</button>
+          {!last && <button type="button" className="mx-wiznext" disabled={busy} onClick={() => setI((n) => n + 1)}>next ›</button>}
+          {last && mode === 'direct' && <button type="button" className="mx-wizsave" disabled={busy || !addr.trim()} onClick={registerDirect}>{busy ? '⏳…' : 'register'}</button>}
+          {last && mode === 'shared' && <button type="button" className="mx-wizsave" disabled={busy} onClick={() => onClose?.()}>done</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Device host controls (035), shown under a can_device machine's header. Three actions over the new
 // routes: stand up the shared adb-host (so its USB-plugged phones are reachable over TCP), discover +
 // auto-register those phones, and register a phone by hand (network-adb or a specific USB serial).
@@ -450,25 +630,12 @@ function DevicePanel({ m, projectId }) {
 
   // Register ONE listed adb device — transport inferred from its serial (host:port → net; bare → usb).
   const registerOne = (d) => run('register device', async () => {
-    // Scanned off a named shared adb server → the phone is reached THROUGH that server (transport
-    // 'usb' is the code's name for "behind a shared adb server", cable or not): host/port are the
-    // SERVER's, the serial is whatever that server calls the phone — a bare USB serial or ip:port.
-    const viaServer = adb?.source === 'adb-server' && adb?.server;
-    const body = viaServer
-      ? (([h, p]) => ({ project: projectId, machine_id: m.id, transport: 'usb', serial: d.serial, host: h, adb_port: Number(p) }))(adb.server.split(':'))
-      : d.kind === 'net'
+    const body = d.kind === 'net'
       ? { project: projectId, machine_id: m.id, transport: 'net', host: d.serial.split(':')[0], adb_port: Number(d.serial.split(':')[1]) }
       : { project: projectId, machine_id: m.id, transport: 'usb', serial: d.serial };
     await registerDevice(body);
-    await (viaServer ? scanServer(adb.server) : listAdb)();   // refresh so it now reads as registered
+    await listAdb();   // refresh so it now reads as registered
   })();
-
-  // Scan a NAMED adb server (the wizard's "via shared adb server" mode) — same list, same buttons.
-  const scanServer = (server) => run('scan adb server', async () => {
-    const r = await getAdbDevices(m.id, projectId, server);
-    if (r.ok === false) { setAdb({ error: r.error, devices: [], source: 'adb-server', server }); return; }
-    setAdb(r);
-  });
 
   const adbHost = run('adb-host', async () => {
     if (!(await showConfirm(`Stand up the shared adb-host on ${m.key}?\n\n`
@@ -486,35 +653,8 @@ function DevicePanel({ m, projectId }) {
     showAlert(`USB discovery on ${m.key}:\n\nregistered: ${reg}\nskipped:\n  ${skip}`);
   });
 
-  // ＋ phone — the wizard (replaces the old chained prompts). Two ways a cage can reach a phone, and
-  // the human picks one up front instead of learning the difference from a failure later:
-  //   direct : the cage dials the phone's OWN adb address (adb tcpip). Simplest — but adb trusts the
-  //            CLIENT KEY and every cage has its own, so the handset prompts "Allow?" once per xell.
-  //   shared : the cage dials an adb SERVER on a PC the phone is attached to (the downloadable share
-  //            script runs it). Authorized once, forever; the wizard scans that server for serials.
-  const [wiz, setWiz] = useState(null);   // null = closed; { mode, addr, server, serial }
-  const defaultServer = `${m.is_queenzee_host ? 'host.docker.internal' : (m.host_ip || '')}:5037`;
-  const openWizard = () => setWiz({ mode: 'shared', addr: '', server: defaultServer, serial: '' });
-
-  const registerDirect = run('register device', async () => {
-    const [a, b] = String(wiz.addr).trim().split(':');
-    const host = b ? a : null;                 // "ip:port" → host a; bare "port" → machine's host
-    const port = Number(b || a);
-    if (!Number.isInteger(port) || port <= 0) { showAlert('Enter the phone\'s adb address as host:port (e.g. 10.1.6.205:5555).', { variant: 'error' }); return; }
-    const r = await registerDevice({ project: projectId, machine_id: m.id, transport: 'net', adb_port: port, host });
-    showAlert(`Registered ${r.device?.name}\n\nA zee connects with:  ${r.device?.connect}\n\nThe FIRST connect from each new xell makes the phone ask "Allow USB debugging?" — someone must tap Allow.`);
-    setWiz(null);
-  });
-
-  // Manual fallback for the shared mode when the scan cannot run: type the serial the server shows.
-  const registerSharedManual = run('register device', async () => {
-    const [h, p] = String(wiz.server).trim().split(':');
-    if (!h || !Number(p)) { showAlert('Enter the adb server as host:port (e.g. host.docker.internal:5037).', { variant: 'error' }); return; }
-    if (!wiz.serial.trim()) { showAlert('Enter the serial exactly as `adb devices` prints it on that PC.', { variant: 'error' }); return; }
-    const r = await registerDevice({ project: projectId, machine_id: m.id, transport: 'usb', serial: wiz.serial.trim(), host: h, adb_port: Number(p) });
-    showAlert(`Registered ${r.device?.name}\n\nA zee reaches it with:  ${r.device?.adb_prefix}`);
-    setWiz(null);
-  });
+  // ＋ phone opens the PhoneWizard modal (below) — all phone registration lives there.
+  const [wizOpen, setWizOpen] = useState(false);
 
   return (
     <div className="mx-devpanel" data-testid={`mx-devpanel-${m.key}`}>
@@ -526,51 +666,11 @@ function DevicePanel({ m, projectId }) {
             <button disabled={busy} onClick={listAdb} title="Run `adb devices` on this machine and list what it sees">list adb devices</button>
             <button disabled={busy} onClick={adbHost} title="Run the shared adb-host container (shares USB phones over TCP)">adb-host</button>
             <button disabled={busy} onClick={discover} title="Scan the adb-host and auto-register every ready USB phone as a device">discover USB</button>
-            <button disabled={busy} onClick={() => (wiz ? setWiz(null) : openWizard())} data-testid={`mx-addphone-${m.key}`}
-                    title="Add a phone — direct network adb, or behind a shared adb server on your PC">{wiz ? '✕ cancel' : '＋ phone'}</button>
+            <button disabled={busy} onClick={() => setWizOpen(true)} data-testid={`mx-addphone-${m.key}`}
+                    title="Add a phone — direct network adb, or behind a shared adb server on your PC">＋ phone</button>
           </div>
-          {wiz && (
-            <div className="mx-phonewiz" data-testid={`mx-phonewiz-${m.key}`}>
-              <div className="mx-wizmodes">
-                <label className={wiz.mode === 'shared' ? 'on' : ''}>
-                  <input type="radio" name={`pw-${m.key}`} checked={wiz.mode === 'shared'} onChange={() => setWiz({ ...wiz, mode: 'shared' })} />
-                  <b>via shared adb server</b> (recommended) — phone plugged into a PC running the share script. Authorize ONCE; every xell reuses it.
-                </label>
-                <label className={wiz.mode === 'direct' ? 'on' : ''}>
-                  <input type="radio" name={`pw-${m.key}`} checked={wiz.mode === 'direct'} onChange={() => setWiz({ ...wiz, mode: 'direct' })} />
-                  <b>direct</b> — the cage dials the phone's own adb address (adb tcpip). The handset asks "Allow?" once per xell.
-                </label>
-              </div>
-              {wiz.mode === 'direct' ? (
-                <div className="mx-wizrow">
-                  <label>phone address<input value={wiz.addr} placeholder="10.1.6.205:5555" disabled={busy}
-                         onChange={(e) => setWiz({ ...wiz, addr: e.target.value })} /></label>
-                  <button className="mx-adbadd" disabled={busy || !wiz.addr.trim()} onClick={registerDirect}>register</button>
-                </div>
-              ) : (
-                <>
-                  <div className="mx-wizrow">
-                    <span className="mx-wizstep">1</span> On the PC the phone is plugged into, download and run the setup script (it starts the shared adb server and keeps it open):
-                    <a className="mx-wizdl" href={adbShareScriptUrl(m.id, 'windows', Number(wiz.server.split(':')[1]) || 5037)} download>⤓ Windows .bat</a>
-                    <a className="mx-wizdl" href={adbShareScriptUrl(m.id, 'linux', Number(wiz.server.split(':')[1]) || 5037)} download>⤓ Linux/mac .sh</a>
-                  </div>
-                  <div className="mx-wizrow">
-                    <span className="mx-wizstep">2</span>
-                    <label>adb server<input value={wiz.server} placeholder="host.docker.internal:5037" disabled={busy}
-                           title="How a CAGE reaches that PC: host.docker.internal when it is this queenzee's host, else the PC's LAN IP"
-                           onChange={(e) => setWiz({ ...wiz, server: e.target.value })} /></label>
-                    <button className="mx-adbadd" disabled={busy || !wiz.server.includes(':')} onClick={() => scanServer(wiz.server.trim())}>scan</button>
-                  </div>
-                  <div className="mx-wizrow">
-                    <span className="mx-wizstep">3</span> Register a phone from the scan below — or type its serial:
-                    <input value={wiz.serial} placeholder="serial (as adb devices shows)" disabled={busy}
-                           onChange={(e) => setWiz({ ...wiz, serial: e.target.value })} />
-                    <button className="mx-adbadd" disabled={busy || !wiz.serial.trim()} onClick={registerSharedManual}>register</button>
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+          {wizOpen && <PhoneWizard m={m} projectId={projectId} onClose={() => setWizOpen(false)}
+                                   onRegistered={() => { if (adb) listAdb(); }} />}
           {adb && (
             <div className="mx-adblist" data-testid={`mx-adblist-${m.key}`}>
               {adb.error
