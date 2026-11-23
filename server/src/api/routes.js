@@ -39,7 +39,7 @@ import {
   requireInfra, infraReadiness, infraProof, infraBootstrapPlan, infraBootstrap,
   infraSettings, infraPropose, decideInfraRequest, buildMedicDispatchBrief, selfProjectId,
 } from '../lib/infra-medic.js';
-import { attachDeviceXhip, detachDeviceXhip, registerPhysicalDevice, provisionAdbHost, listUsbDevices, discoverUsbDevices, listAdbDevices } from '../lib/devices.js';
+import { attachDeviceXhip, detachDeviceXhip, registerPhysicalDevice, provisionAdbHost, listUsbDevices, discoverUsbDevices, listAdbDevices, adbShareScript } from '../lib/devices.js';
 import { emitXellEnv } from '../lib/provision.js';
 import { revealXellWorktree } from '../lib/reveal.js';
 import { reapXell, purgeDevXells } from '../queenzee/reaper.js';
@@ -1880,9 +1880,23 @@ router.get('/machines/:id/usb-devices', async (req, res) => {
 // List the adb devices a machine can SEE (adb-host container's USB phones, else the host adb server's
 // network-connected phones), each tagged net|usb and marked whether it's already registered for the
 // project — the dashboard's "list adb devices" action with a Register button per device.
+// ?server=host:port scans a NAMED adb server over the adb protocol instead (the wizard's "via shared
+// adb server" scan — the operator's own PC running the share script, or an adb-host).
 router.get('/machines/:id/adb-devices', async (req, res) => {
-  try { res.json(await listAdbDevices(req.params.id, { projectId: req.query.project || null })); }
+  try { res.json(await listAdbDevices(req.params.id, { projectId: req.query.project || null, server: req.query.server || null })); }
   catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// The downloadable SETUP SCRIPT that turns the operator's PC into a shared adb server for this machine
+// (?os=windows → .bat, else .sh; ?port= overrides 5037). Plain text, served as an attachment; the
+// address cages will dial is baked in, so the human never has to know what host.docker.internal is.
+router.get('/machines/:id/adb-share-script', async (req, res) => {
+  try {
+    const s = await adbShareScript(req.params.id, { os: req.query.os || 'linux', port: req.query.port || undefined });
+    res.setHeader('Content-Type', s.contentType + '; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${s.filename}"`);
+    res.send(s.body);
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 // Attach (or ?action=detach) a device to a xell by id — the dashboard's "attach device" button.
 router.post('/xells/:id/device', requireQueenzeeLoops, async (req, res) => {

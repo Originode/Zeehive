@@ -108,6 +108,24 @@ CLAUDE.md names ("two servers answer one path").
 containers and is fleet-wide placement, a different question. Rejected alternative: no cap — the
 second emulator on a 16 GB box OOM-kills the first, silently, and both zees report a dead device.
 
+### DR-7 — The queenzee speaks the adb protocol itself; it carries no adb binary
+
+Health for a shared device, and the wizard's "scan this adb server", are plain TCP exchanges in the
+adb server protocol (`host:devices`), implemented in `lib/adb-protocol.js`. Options considered:
+install adb in the queenzee image and `docker exec`/shell out (FOR: zero protocol code; AGAINST:
+another pinned binary in the control plane, and `docker exec` only reaches an adb-host container
+on a machine with a daemon — not the operator's PC, which is where the phone actually is). Rejected:
+the protocol is 40 lines and reaches every adb server the same way.
+
+### DR-8 — The operator's PC is a valid device host, via a downloadable share script
+
+DR-3 names a dedicated Linux machine as the device host. Until one exists, the human's own PC (where
+the phone is plugged in) runs the shared adb server, started by a script ZEEHIVE generates with the
+port and cage-facing address baked in. Alternative considered: document the four commands (rejected:
+the first attempt produced exactly the "roundabout" confusion the human reported). The script is
+not a daemon — it lives as long as the window — which is acceptable for a PC and is why DR-3 still
+stands for anything long-lived.
+
 ## Consequences
 
 - Easy: unattended `zee device` for phones once a human has paired each phone ONCE; USB and

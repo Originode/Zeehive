@@ -1,7 +1,7 @@
 # ANDROID DEVICE LAB — making `zee device` real (emulators, USB phones, Wi-Fi phones)
 
-Status: PLAN (Architect, 2026-11-23). Companion: [android-device-lab-decision-record.md](android-device-lab-decision-record.md).
-Nothing in this document is built yet except what §2 lists as verified-existing.
+Status: PLAN (Architect, 2026-11-23), with §2b BUILT the same day. Companion:
+[android-device-lab-decision-record.md](android-device-lab-decision-record.md).
 
 ## 1. The ask, as the human said it
 
@@ -55,6 +55,25 @@ HOST side — the thing that actually answers `adb`. Five defects stand between 
   `machine.host_ip` is null — which, in a cage, is the cage. It must refuse, not guess.
 - **D5 — the Android SDK cage image is never built**, so `device.cxell_image:
   'zeehive/zee-agent-android'` points at an image no daemon has.
+
+## 2b. Built 2026-11-23 (D2 + the operator's half of DR-1, verified in-cage)
+
+- **D2 fixed two ways.** (i) `lib/adb-protocol.js` speaks the adb server protocol over plain TCP, so
+  the sweep asks the shared adb server for the phone's state (`usb:` rows) or knocks on the phone's
+  own adbd (direct rows) — no `adb` binary in the queenzee. (ii) `healStaleSiteHostRows` was
+  re-stamping EVERY shared device row's host to the machine's address each tick, which is why a
+  direct phone read down and would have failed its `adb connect` as well; shared device rows are now
+  excluded from that heal. A phone registered before this landed may carry the wrong host — check
+  the row and re-register it.
+- **The ＋ phone wizard** (Machines → 📱 devices) replaces the chained prompt: pick *direct* or *via
+  shared adb server*; the shared mode downloads a setup script (`.bat`/`.sh`, generated with the
+  port and the address cages will dial baked in — `GET /api/machines/:id/adb-share-script`), scans
+  the server (`?server=host:port` on `adb-devices`) and registers a serial with one click.
+- Verified: `test/adb-protocol.test.mjs` (fake adb server), `test/devices.test.mjs` 9/9, and the
+  real `checkContainers()` sweep against a sandbox db with fake servers — up / down / unknown land
+  as specified. Not verified: a real phone (none reachable from a cage).
+- The rename `transport:'usb'` → "behind a shared adb server" is still only in UI wording; the
+  stored `conn_ref` prefix stays `usb:` for compatibility.
 
 Plus one HOST FACT nobody has measured: whether any machine has `/dev/kvm` (emulator) or a USB
 bus a container can see (phones). The queenzee's own host (`local`) was a Docker-Desktop host
@@ -233,7 +252,7 @@ Phase 0 — a machine bought or dedicated.
 2. `Dockerfile.adb-host` + `publish-images.yml`/self-ship matrix (android + adb-host) + drift
    assertion — 0.5.
 3. `provisionAdbHost`: own image, `--net=host`, keys volume; `listAdbDevices` unchanged — 0.5.
-4. Phone health from `adb devices` in the sweep (D2) + test — 0.5.
+4. ~~Phone health in the sweep (D2) + test~~ — DONE 2026-11-23 (§2b), via the adb protocol rather than `docker exec adb devices`.
 5. `runEmulatorDevice`: refuse on null `host_ip`, drop hive-net, `--device /dev/kvm` — 0.5.
 6. Wi-Fi: pair route + console prompt, `wifi:` conn_ref in register/handle, reconnect loop in the
    adb-host entrypoint, retire new `net` rows — 1.5.
