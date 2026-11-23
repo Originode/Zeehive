@@ -72,6 +72,11 @@ HOST side — the thing that actually answers `adb`. Five defects stand between 
 - Verified: `test/adb-protocol.test.mjs` (fake adb server), `test/devices.test.mjs` 9/9, and the
   real `checkContainers()` sweep against a sandbox db with fake servers — up / down / unknown land
   as specified. Not verified: a real phone (none reachable from a cage).
+- **Detection for zees** (same day). `zee device --list` returns every device registered for the
+  project with serial, transport, live health and the holding xell (`listProjectDevices`); the claim
+  binding carries the same list as `device.available` whether or not the manifest declares a device;
+  a bare `zee device` links a PHONE by default when phones are registered (a declared `device.kind`
+  still wins); `--use <serial>` picks one; refusals name the holder. Manual updated by migration 262.
 - The rename `transport:'usb'` → "behind a shared adb server" is still only in UI wording; the
   stored `conn_ref` prefix stays `usb:` for compatibility.
 

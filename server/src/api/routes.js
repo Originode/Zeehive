@@ -2451,7 +2451,7 @@ router.get('/xell/self/build/status', async (req, res) => {
 // a throwaway device to run your own app. `zee device` maps here.
 router.post('/xell/self/device', requireQueenzeeLoops, async (req, res) => {
   try { const x = await resolveSelf(req, res); if (!x) return;
-    res.json(await selfDevice(x, { action: req.body?.action || 'attach', kind: req.body?.kind || null })); }
+    res.json(await selfDevice(x, { action: req.body?.action || 'attach', kind: req.body?.kind || null, use: req.body?.use || null })); }
   catch (err) { res.status(400).json({ error: err.message }); }
 });
 

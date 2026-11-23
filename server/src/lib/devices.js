@@ -49,6 +49,9 @@ export function deviceConfig(project) {
   return {
     enabled: !!d.enabled,
     kind: d.kind === 'physical' ? 'physical' : 'emulator',
+    // Did the manifest actually CHOOSE a kind? When it did not, attach may pick a phone over an
+    // emulator because the project has phones registered (attachDeviceXhip) — a declared kind wins.
+    kindExplicit: d.kind === 'physical' || d.kind === 'emulator',
     image: d.image || DEFAULT_EMULATOR_IMAGE,
     // The cxell image this project's zee runs in. A device project that BUILDS apps sets this to the
     // Android SDK variant (docker/zeehive/Dockerfile.zee-agent-android → zeehive/zee-agent-android) so
@@ -107,7 +110,7 @@ function deviceHandle(c) {
     serial: usbSerial || `${host}:${c.host_port}`,   // the `-s` target
     connect,                                          // run this first
     adb_prefix: adbPrefix,                            // then every command is `${adb_prefix} …`
-    viewer_url: c.url || null,                        // noVNC web screen (emulator only)
+    viewer_url: c.isolation === 'per-xell' ? (c.url || null) : null,   // noVNC web screen (emulator only; a shared row's url is its label)
     image: c.image_tag || null,
     docker_ctx: c.docker_ctx || null,
   };
@@ -152,10 +155,31 @@ async function pickDeviceHost(preferCtx = null) {
   return m;
 }
 
+// ── LIST what a zee could attach: every device registered for the project ─────────────────────
+// The DETECTION half of `zee device` (`--list`, and the `device.available` block of the claim
+// binding): the shared phones registered for this project — name, serial, transport, the live
+// health the sweep measured (up = the adb server lists it ready), and which live xell holds it.
+// Ready-and-free first. A zee reads this BEFORE attaching, so it never reaches for an emulator on a
+// project whose phones are sitting right there.
+export async function listProjectDevices(projectId) {
+  const rows = await q(
+    `SELECT c.*, c.host AS host_addr,
+            (SELECT x.slug FROM xell_uses_container uc JOIN xell x ON x.id = uc.xell_id
+              WHERE uc.container_id = c.id AND x.status <> 'retired' LIMIT 1) AS in_use_by
+       FROM container c
+      WHERE c.project_id = $1 AND c.role = 'device' AND c.isolation = 'shared'
+      ORDER BY (c.health = 'up') DESC, c.created_at`, [projectId]);
+  return rows.map((c) => ({ ...deviceHandle(c), label: c.url || null, in_use_by: c.in_use_by || null,
+                            free: !c.in_use_by, ready: c.health === 'up' }));
+}
+
 // ── ATTACH (the lazy entry — dispatch-auto, the `zee device` verb, or a human action) ──────────
 // Idempotent: a xell that already has a device gets its existing handle back. Otherwise stand up (or
-// link) one and return the handle. kind defaults to the project's manifest choice.
-export async function attachDeviceXhip(xellId, { kind = null } = {}) {
+// link) one and return the handle. The KIND: an explicit `kind`, else `use` (naming a registered
+// phone IS asking for a phone), else the manifest's declared kind, else — when the project has phones
+// REGISTERED — a phone, else the emulator default. That last rule is what lets a human plug a phone in
+// and register it in the console without also editing the project's zeehive.yml.
+export async function attachDeviceXhip(xellId, { kind = null, use = null } = {}) {
   const existing = await deviceForXell(xellId);
   if (existing) return { ok: true, attached: false, already: true, device: existing };
 
@@ -166,9 +190,11 @@ export async function attachDeviceXhip(xellId, { kind = null } = {}) {
   }
   const project = await one(`SELECT * FROM project WHERE id=$1`, [xell.project_id]);
   const cfg = deviceConfig(project);
-  const want = kind || cfg.kind;
+  const hasRegistered = !!(await one(
+    `SELECT 1 FROM container WHERE project_id=$1 AND role='device' AND isolation='shared' LIMIT 1`, [xell.project_id]));
+  const want = kind || (use ? 'physical' : (cfg.kindExplicit ? cfg.kind : (hasRegistered ? 'physical' : cfg.kind)));
   return want === 'physical'
-    ? linkPhysicalDevice(xell, project)
+    ? linkPhysicalDevice(xell, project, { use })
     : runEmulatorDevice(xell, project, cfg);
 }
 
@@ -236,23 +262,40 @@ async function runEmulatorDevice(xell, project, cfg) {
 }
 
 // PHYSICAL — link a pre-registered shared device that is not already in use by another live xell.
-async function linkPhysicalDevice(xell, project) {
+// `use` names ONE device (its serial, its host:port, or its row name); without it the first FREE one
+// is taken, ready (health up) ones first. The refusal says which of the three it was — nothing
+// registered, all in use, or the named one missing/held — because the human's fix differs for each.
+async function linkPhysicalDevice(xell, project, { use = null } = {}) {
+  const match = `($2::text IS NULL OR c.name = $2 OR c.conn_ref = 'usb:' || $2 OR (c.host || ':' || c.host_port::text) = $2)`;
   const free = await one(
     `SELECT c.*, c.host AS host_addr FROM container c
-      WHERE c.project_id=$1 AND c.role='device' AND c.isolation='shared'
+      WHERE c.project_id=$1 AND c.role='device' AND c.isolation='shared' AND ${match}
         AND NOT EXISTS (
           SELECT 1 FROM xell_uses_container uc JOIN xell x ON x.id = uc.xell_id
            WHERE uc.container_id = c.id AND x.status <> 'retired')
-      ORDER BY c.created_at LIMIT 1`, [xell.project_id]);
+      ORDER BY (c.health = 'up') DESC, c.created_at LIMIT 1`, [xell.project_id, use]);
   if (!free) {
-    throw new Error(`no free physical device for ${project.name} — every registered device is in use, `
-      + 'or none is registered. Register one against a can_device machine first (POST /api/devices).');
+    const all = await listProjectDevices(xell.project_id);
+    if (!all.length) {
+      throw new Error(`no physical device is registered for ${project.name} — a human registers one in the `
+        + 'console (Machines → 📱 devices → ＋ phone) first.');
+    }
+    if (use) {
+      const named = all.find((d) => d.name === use || d.serial === use);
+      throw new Error(named
+        ? `device ${use} is in use by xell ${named.in_use_by} — pick another (zee device --list) or wait for it`
+        : `no registered device matches '${use}' — zee device --list shows the serials/names you can --use`);
+    }
+    throw new Error(`every registered device for ${project.name} is in use (`
+      + all.map((d) => `${d.serial} by ${d.in_use_by}`).join(', ') + ') — zee device --list to watch for one to free up');
   }
   await q(`INSERT INTO xell_uses_container (xell_id, container_id, relation) VALUES ($1,$2,'uses')
            ON CONFLICT DO NOTHING`, [xell.id, free.id]);
   broadcast('container', free);
-  logline('device', `linked PHYSICAL device ${free.name} to ${xell.slug} — adb ${free.host_addr}:${free.host_port}`);
-  return { ok: true, attached: true, device: deviceHandle(free), physical: true };
+  logline('device', `linked PHYSICAL device ${free.name} to ${xell.slug} — adb ${free.host_addr}:${free.host_port} (health ${free.health})`);
+  const health_note = free.health === 'up' ? null
+    : `this device's last measured health is '${free.health}' — the adb server may not list it ready. Run the connect line and check \`adb devices\` before you install.`;
+  return { ok: true, attached: true, device: deviceHandle(free), physical: true, ...(health_note ? { health_note } : {}) };
 }
 
 // ── DETACH (on-demand release; teardown is handled by the reaper for free) ─────────────────────
