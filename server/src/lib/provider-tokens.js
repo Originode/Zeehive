@@ -116,6 +116,30 @@ export const PROVIDERS = {
   // If the PAT instead carries Contents: WRITE (and, for PRs, Pull requests: write), the console's
   // Project setup ADDITIONALLY offers a human-confirmed Push / open-PR (lib/remote-git.js
   // remoteAccess/pushRemote/openPullRequest) — still never a zee's to trigger.
+  // EXPO / EAS — a TOOL CREDENTIAL, the third kind of provider. No zee runs ON it (dispatch:false,
+  // like github) but, UNLIKE github, it must reach the CAGE: `eas build`, `eas update` and
+  // `npx expo` authenticate non-interactively from EXPO_TOKEN, and that is how a zee ships a React
+  // Native / Expo app to a registered phone or to EAS. `cage.env` names the vendor var the cage is
+  // given ALONGSIDE the namespaced ZEE_PROVIDER_EXPO_TOKEN (everyProviderEnv), and it is one of the
+  // exact names a RESUMED turn forwards (cxell.js cageEnvForTurn → toolCredentialEnvNames). No
+  // signature: Expo access tokens have no prefix of their own, so a token can only be refused here
+  // when it unmistakably carries ANOTHER vendor's (sk-ant-, github_pat_, …).
+  expo: {
+    key: 'expo',
+    label: 'Expo (EAS)',
+    cage: { env: 'EXPO_TOKEN' },
+    // NOT ATTRIBUTABLE: an Expo token is "20+ of [A-Za-z0-9_-]" with no prefix — the same catch-all
+    // as kimi's paste shape. If it took part in shape attribution, every kimi key would suddenly have
+    // TWO shape matches and lose the guard that names it (test/cxell-credential-vendor.test.mjs), and
+    // every expo token would be "kimi's" by kimi's unique shape and be refused. So its shape asserts
+    // nothing about vendors (identifyTokenVendors skips it), and a token bound FOR expo can only be
+    // refused by another vendor's SIGNATURE (credentialVendorMismatch).
+    attributable: false,
+    command: 'https://expo.dev/settings/access-tokens',
+    placeholder: 'an Expo access token',
+    steps: 'On expo.dev → account Settings → Access tokens, create a token (a robot user\'s token keeps it off a person\'s login). Paste it below; it is stored only in the meta-DB and injected into every cage of this project as EXPO_TOKEN, so eas build / eas update / npx expo run non-interactively.',
+    valid: (t) => /^[A-Za-z0-9_-]{20,}$/.test(t) && !/^sk-ant-/.test(t) && !/^(gh[opus]_|github_pat_)/.test(t),
+  },
   github: {
     key: 'github',
     label: 'GitHub',
@@ -165,6 +189,7 @@ const hint = (t, provider = null) => PROVIDERS[provider]?.hint?.(t)
 //   an OpenAI sk-proj-… key   → [openai, kimi]
 //   a Kimi coding key         → [kimi]
 //   github_pat_… / ghp_…      → [kimi, github]
+//   an Expo access token      → [kimi]   (expo itself is attributable:false — a catch-all shape says nothing)
 // The paste-box predicates are deliberately LOOSE at the tail (a format tweak upstream must not
 // lock a human out), and kimi's — "20+ chars of [A-Za-z0-9_-] that is not sk-ant-" — is a superset
 // of nearly every other shape. So "exactly one shape accepts it" alone attributes only two of the
@@ -183,8 +208,21 @@ export function identifyTokenVendors(token) {
   const t = String(token || '').trim();
   if (!t) return [];
   return Object.values(PROVIDERS).filter((p) => {
+    if (p.attributable === false) return false;   // a catch-all shape (expo) claims nothing
     try { return p.valid(t); } catch { return false; }
   }).map((p) => p.key);
+}
+
+// The SIGNATURE half of attribution on its own: the single vendor whose declared prefix matches, or
+// null. What credentialVendorMismatch uses for a target provider whose own tokens have no shape of
+// their own (attributable:false) — there, "kimi's loose shape also accepts it" is not evidence.
+export function signatureVendor(token) {
+  const t = String(token || '').trim();
+  if (!t) return null;
+  const signed = Object.values(PROVIDERS).filter((p) => {
+    try { return p.signature ? p.signature.test(t) : false; } catch { return false; }
+  });
+  return signed.length === 1 ? signed[0].key : null;
 }
 
 // WHO ISSUED THIS TOKEN — a vendor key, or null when nothing can be said. See above for why the
@@ -207,7 +245,9 @@ export function attributeTokenVendor(token) {
 export function credentialVendorMismatch({ provider, token } = {}) {
   const t = String(token || '').trim();
   if (!t || !provider) return null;
-  const from = attributeTokenVendor(t);
+  // A target whose tokens have no shape of their own (expo) can only be told "that is another
+  // vendor's" by a SIGNATURE; a shape-only attribution would refuse every one of its real tokens.
+  const from = PROVIDERS[provider]?.attributable === false ? signatureVendor(t) : attributeTokenVendor(t);
   if (!from || from === provider) return null;    // unattributable, or the right vendor — allowed
   const label = (k) => PROVIDERS[k]?.label || k;
   const masked = t.length > 20 ? hint(t, from) : '…';
@@ -266,6 +306,7 @@ export async function listProviderTokens(projectId) {
       provider: p.key, label: p.label, command: p.command, steps: p.steps,
       placeholder: p.placeholder || null,   // the SHAPE to paste — console copy, so it stays here
       dispatch: !!p.dispatch,   // can a zee run on it? (github: no — infra credential)
+      cage_env: p.cage?.env || null,   // a TOOL credential: the vendor var every cage gets (expo → EXPO_TOKEN)
       connected: accounts.length > 0,
       accounts,
       // spend-alert threshold (USD) for ONE xell on THIS provider — migration 206, set in the
@@ -607,7 +648,7 @@ export function everyProviderEnv(accounts = []) {
   const keys = [];
   const accountsUsed = [];
   for (const p of Object.values(PROVIDERS)) {
-    if (!p.dispatch) continue;                       // github is INFRA — never in the set
+    if (!p.dispatch && !p.cage) continue;            // github is INFRA — never in the set; a TOOL credential (expo) IS
     const acct = (accounts || []).find((a) => a.provider === p.key && !a.paused);
     if (!acct) continue;                             // no connected ACTIVE account of this type
     const token = String(acct.token || '').trim();
@@ -621,6 +662,7 @@ export function everyProviderEnv(accounts = []) {
     env[`ZEE_PROVIDER_${K}_TOKEN`] = token;
     env[`ZEE_PROVIDER_${K}_LABEL`] = acct.label || p.label;
     env[`ZEE_PROVIDER_${K}_HINT`] = acct.token_hint || hint(token, p.key);
+    if (p.cage?.env) env[p.cage.env] = token;        // the vendor's OWN var too — the tool reads it directly
     keys.push(p.key);
     accountsUsed.push({ provider: p.key, account_id: acct.id, account_created_at: acct.created_at || null });
   }
@@ -657,12 +699,18 @@ export async function allProviderTokenRows(projectId) {
 // claude-code-cxell, exactly as the spawn path resolves it).
 export function providerRunEnvFromAccount({ provider, token, label = null, hint = null, model = null } = {}) {
   const p = PROVIDERS[provider];
-  if (!p) throw new Error(`unknown provider "${provider}" — known: ${Object.values(PROVIDERS).filter((x) => x.dispatch).map((x) => x.key).join(', ')}`);
-  if (!p.dispatch) throw new Error(`no zee runtime for ${p.label} — dispatch on Claude, Codex, or Kimi`);
+  if (!p) throw new Error(`unknown provider "${provider}" — known: ${Object.values(PROVIDERS).filter((x) => x.dispatch || x.cage).map((x) => x.key).join(', ')}`);
+  if (!p.dispatch && !p.cage) throw new Error(`no zee runtime for ${p.label} — dispatch on Claude, Codex, or Kimi`);
   const t = String(token || '').trim();
   if (!t) throw new Error(`project has no ${provider} token — connect one in Project setup`);
   const bad = credentialVendorMismatch({ provider, token: t });
   if (bad) throw new Error(bad.sentence);
+  // A TOOL credential has no runtime adapter: its runnable env IS the vendor var (EXPO_TOKEN=…),
+  // nothing to install, no bin of ours — the cage already carries it, this is the same value named.
+  if (!p.dispatch) {
+    return { provider, label: p.label, account: label || p.label, hint: hint || null, bin: null,
+             env: { [p.cage.env]: t }, auth_setup: null };
+  }
   const runtimeKey = runtimeKeyForProvider(provider) || 'claude-code-cxell';
   const adapter = adapterFor(runtimeKey);
   if (!adapter?.env) throw new Error(`no adapter env for ${p.label}`);
@@ -684,6 +732,13 @@ export function providerRunEnvFromAccount({ provider, token, label = null, hint 
       return cmd ? { required: true, command: cmd, file: adapter.authFile || null } : null;
     })(),
   };
+}
+
+// The exact vendor var names TOOL credentials ride under (expo → EXPO_TOKEN). cxell.js forwards these
+// across a resume by NAME, beside the ZEE_/ZEEHIVE_/GIT_AUTHOR_ prefixes — they are the queenzee's
+// own writes, and unlike ANTHROPIC_AUTH_TOKEN they name a vendor unambiguously.
+export function toolCredentialEnvNames() {
+  return Object.values(PROVIDERS).filter((p) => p.cage?.env).map((p) => p.cage.env);
 }
 
 // SCRUB an env VALUE so it can never inject a line into /etc/environment (finding [9]): a newline

@@ -28,7 +28,7 @@ import { logline } from './logbus.js';
 import { config } from '../config.js';
 import { adapterFor, CLAUDE_ADAPTER, AUTH_MARKERS, SEED_MARKERS, AGENT_PROC_PATTERN,
          HEADLESS_PROC_PATTERN, resultFrom, TURN_HOOK_MARKERS } from './cxell-runtimes.js';
-import { credentialVendorMismatch, scrubEnvValue } from './provider-tokens.js';
+import { credentialVendorMismatch, scrubEnvValue, toolCredentialEnvNames } from './provider-tokens.js';
 import { gatewayEnv } from './gateway.js';
 import { meshEnabled } from './netbird.js';
 import { cxellCacheRunArgs, cxellCacheFixupCommand, CXELL_NPM_CACHE_DIR } from './npm-cache.js';
@@ -2010,13 +2010,15 @@ export function parseCageEnvText(text) {
   return out;
 }
 
-// The SUBSET of a cage's env a resumed turn may carry: the namespaces the queenzee itself writes.
+// The SUBSET of a cage's env a resumed turn may carry: the namespaces the queenzee itself writes,
+// plus the exact vendor var of each TOOL credential (EXPO_TOKEN — provider-tokens.js `cage.env`),
+// which the queenzee also wrote and which, unlike the dispatch vendors' shared key, names its vendor.
 // Nothing else in the file was put there by us, so nothing else is forwarded.
-export function cageEnvForTurn(cageEnv, { prefixes = CAGE_ENV_PREFIXES } = {}) {
+export function cageEnvForTurn(cageEnv, { prefixes = CAGE_ENV_PREFIXES, names = toolCredentialEnvNames() } = {}) {
   const out = {};
   for (const [k, v] of Object.entries(cageEnv || {})) {
     if (v === null || v === undefined || v === '') continue;
-    if (prefixes.some((p) => k.startsWith(p))) out[k] = String(v);
+    if (prefixes.some((p) => k.startsWith(p)) || names.includes(k)) out[k] = String(v);
   }
   return out;
 }

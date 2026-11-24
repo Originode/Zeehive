@@ -94,6 +94,15 @@ try {
   ok(attributeTokenVendor(GITHUB_TOK) === 'github' && attributeTokenVendor('ghp_' + 'A'.repeat(36)) === 'github',
      'attribution: both GitHub prefixes are github, by SIGNATURE — the kimi shape does not muddy it');
   ok(attributeTokenVendor(KIMI_TOK) === 'kimi', 'attribution: a unique SHAPE match is enough on its own');
+  // expo (a TOOL credential) has a catch-all shape and declares attributable:false — so it neither
+  // muddies kimi's unique shape match above, nor is a real expo token refused as "kimi's".
+  const EXPO_TOK = fakeTokens.expo();
+  ok(!identifyTokenVendors(EXPO_TOK).includes('expo') && !identifyTokenVendors(KIMI_TOK).includes('expo'),
+     'expo takes no part in shape identification (attributable:false)');
+  ok(credentialVendorMismatch({ provider: 'expo', token: EXPO_TOK }) === null,
+     'a real expo token bound for expo is NOT refused, though kimi\'s shape would claim it');
+  ok(credentialVendorMismatch({ provider: 'expo', token: CLAUDE_TOK })?.from === 'claude',
+     'a claude token bound for expo IS refused — by SIGNATURE, the only evidence strong enough there');
   ok(identifyTokenVendors(GROK_TOK).includes('kimi') && attributeTokenVendor(GROK_TOK) === 'grok',
      'attribution: an xAI key is SHAPE-ambiguous (kimi accepts it too) and is settled by the xai- SIGNATURE');
   ok(identifyTokenVendors(GROK_SESSION).join(',') === 'grok'

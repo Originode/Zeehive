@@ -944,7 +944,7 @@ switch (cmd) {
       const providerToken = envVar(`ZEE_PROVIDER_${K}_TOKEN`);
       if (!providerToken) {
         console.error(`no ${want} credential in this cage — ZEE_PROVIDERS="${present.join(',') || '(none)'}"`
-          + ' (the set carries every DISPATCHABLE provider’s freshest ACTIVE account; github and paused accounts are never in it)');
+          + ' (the set carries every DISPATCHABLE provider’s freshest ACTIVE account plus TOOL credentials a cage uses directly — expo rides as EXPO_TOKEN too; github and paused accounts are never in it)');
         process.exit(1);
       }
       console.log(`ZEE_PROVIDER_${K}_TOKEN=${providerToken}`);

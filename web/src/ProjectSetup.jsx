@@ -2710,6 +2710,15 @@ function TokensSection({ project, run, busy }) {
             {/* PER-PROVIDER SPEND-ALERT (migration 206): a USD amount — when a xell's gateway-ledger
                 spend on this provider exceeds it, that xell's hexagon shows an over-budget indicator.
                 Empty clears the alert. Saves on blur / Enter. */}
+            {/* A TOOL credential (expo) or infra credential (github) runs no zee: no spend alert for it;
+                say instead where it goes — the vendor var every cage of this project is given. */}
+            {p.cage_env && (
+              <span className="pc" data-testid={`provider-cage-env-${p.provider}`}
+                    title="Every cage of this project carries this token under this variable, so the vendor's CLI authenticates without a prompt.">
+                → cages as <span className="mono">{p.cage_env}</span>
+              </span>
+            )}
+            {p.dispatch && (<>
             <span className="pc" title="When a xell's spend on this provider exceeds this amount (USD), its hexagon shows an over-budget alert.">
               alert $
             </span>
@@ -2724,6 +2733,7 @@ function TokensSection({ project, run, busy }) {
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }}
               data-testid={`provider-alert-${p.provider}`}
             />
+            </>)}
             <button type="button" className="ghost"
                     onClick={() => { setOpen(open === p.provider ? null : p.provider); setPaste(''); setLabel(''); }}>
               {open === p.provider ? '▾ cancel' : p.connected ? '＋ add another account' : '＋ connect'}
