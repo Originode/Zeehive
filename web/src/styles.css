@@ -3890,6 +3890,11 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-icon-btn { background: var(--panel2); border: 1px solid var(--line); color: var(--text);
   border-radius: 10px; width: 36px; height: 36px; font-size: 17px; cursor: pointer; line-height: 1; }
 .mob-icon-btn:active { border-color: var(--accent); }
+.mob-term-full { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.mob-btn-big { display: block; text-align: center; text-decoration: none; padding: 14px 16px; font-size: 15px; }
+.mob-termpage { align-items: center; justify-content: center; padding: 16px; }
+/* the full-screen terminal tab on a phone: the maximised modal follows the dynamic viewport */
+html.mob-page .zeeterm.full { height: 100dvh; max-height: 100dvh; }
 .mob-console-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .mob-menu-console { text-decoration: none; color: var(--accent); }
 @media (max-width: 380px) { .mob-new-lbl { display: none; } }

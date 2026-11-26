@@ -110,5 +110,16 @@ ok(src.includes('el.scrollTop < last.top - 2 && el.scrollHeight === last.height'
 ok(src.includes('aria-label="switch to the full console"') && src.includes('formatPath({ mobile: false'), 'the /m header links back to the full console (same path, no /m)');
 ok(src.includes('Switch to the full console') && !src.includes('/?project='), 'the ⋮ menu offers it too, on the path URL — not the legacy ?project=');
 
+console.log('\nthe full-screen terminal tab ("add a button for opening a full screen terminal window in another tab")');
+ok(src.includes("const TERM_PARAM = 'term'") && src.includes('return termId ? <TerminalPage'), '/m?term=<xell id> renders the terminal page');
+ok(/<ZeeTerminal[^>]*startFull/.test(src), 'it opens the console\'s own live terminal, already maximised');
+ok((src.match(/href=\{terminalHref\(projectName, (xell|x)\.id\)\}/g) || []).length === 2
+   && (src.match(/target="_blank"/g) || []).length >= 2, 'a ⛶ header button and a terminal-sheet button open it in a NEW tab');
+ok(src.includes("formatPath({ mobile: true, project: projectName || null })"), 'the tab stays under /m — a new top-level prefix could shadow a project name');
+const term = readFileSync(new URL('../web/src/ZeeTerminal.jsx', import.meta.url), 'utf8');
+ok(term.includes('useState(!!startFull)') && term.includes('startFull={startFull}'), 'ZeeTerminal → TerminalModal honours startFull');
+const mainSrc = readFileSync(new URL('../web/src/main.jsx', import.meta.url), 'utf8');
+ok(/<MobileChat \/>\s*<DialogHost \/>\s*<FileViewerHost \/>/.test(mainSrc), 'the file-viewer/dialog hosts are mounted on /m (the terminal explorer needs them)');
+
 console.log(fail ? `\n✗ ${fail} FAILED` : '\n✓ all passed');
 process.exit(fail ? 1 : 0);

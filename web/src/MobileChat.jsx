@@ -7,6 +7,7 @@ import {
 } from './api.js';
 import { hiveColor, hiveStatusLabel } from './hive/status.js';
 import { xellContextMenuItems } from './hive/HiveCanvas.jsx';
+import ZeeTerminal from './ZeeTerminal.jsx';
 import { findProject, formatPath, legacyProjectParam, parsePath } from './route.js';
 import { searchTokens } from './hive/search.js';
 import {
@@ -30,6 +31,7 @@ export { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 // ────────────────────────────────────────────────────────────────────────────────
 
 const XELL_PARAM = 'xell';
+const TERM_PARAM = 'term';   // /m/<project>?term=<xellId> — the full-screen terminal tab
 const QUERY_PARAM = 'q';
 const PROJECT_KEY = 'zeehive.project';
 const FILTER_KEY = 'zeehive.mob.filter';
@@ -140,7 +142,66 @@ const kindIcon = (k) => ({ spawn: '🚀', resume: '↻', interactive: '⌨' }[k]
 const statusLabel = (s) => ({ started: 'running', ended: 'done', errored: 'errored', paused: 'paused' }[s] || s || '—');
 
 // ── the mobile chat app ──────────────────────────────────────────────────────────
+// The FULL-SCREEN TERMINAL tab's address: the same /m/<project> page with ?term=<xell id>. It stays
+// under /m on purpose — a bare /<segment> is a project name in the console's URL scheme (route.js),
+// so a new top-level prefix could shadow a real project.
+export const terminalHref = (projectName, xellId) =>
+  `${formatPath({ mobile: true, project: projectName || null })}?${TERM_PARAM}=${encodeURIComponent(xellId)}`;
+
+// /m is two pages: the list/detail chat, or — with ?term= — one xell's in-house terminal, maximised.
 export default function MobileChat() {
+  const termId = readParam(TERM_PARAM);
+  return termId ? <TerminalPage xellId={termId} /> : <MobileList />;
+}
+
+// ── the full-screen terminal tab ─────────────────────────────────────────────────
+// The console's own live terminal (ZeeTerminal → SSH → tmux, with the 💬 talk composer and file
+// explorer), opened ALREADY MAXIMISED in its own browser tab so a phone gets the whole screen.
+// The xell row comes from the same fleet read model the list polls (we need its zee_id).
+export function TerminalPage({ xellId }) {
+  const [x, setX] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      try {
+        const ps = await getProjects();
+        const p = findProject(ps, readProjectToken()) || null;
+        const f = await getFleet(p?.id || null);
+        const hit = (f?.xells || []).find((r) => r.id === xellId);
+        if (dead) return;
+        if (!hit) setErr('This xell is not in the fleet any more (retired or reaped).');
+        else if (!hit.zee_id) setErr(`${hit.slug} has no zee attached — there is no session to open.`);
+        else { setX(hit); try { document.title = `⌨ ${hit.slug} — ZEEHIVE`; } catch {} }
+      } catch (e) { if (!dead) setErr(e.message || String(e)); }
+    })();
+    return () => { dead = true; };
+  }, [xellId]);
+  // Closing the terminal closes the tab it was opened in; a tab the script did not open cannot be
+  // closed by script, so fall back to this xell's chat screen.
+  const close = () => {
+    try { window.close(); } catch { /* not ours to close */ }
+    setTimeout(() => {
+      const url = new URL(window.location.href);
+      url.searchParams.delete(TERM_PARAM);
+      url.searchParams.set(XELL_PARAM, xellId);
+      window.location.replace(url.toString());
+    }, 150);
+  };
+  if (x) {
+    return <ZeeTerminal zeeId={x.zee_id} slug={x.slug} viewerUrl={x.viewer_url} xellId={x.id}
+                        startFull onClose={close} />;
+  }
+  return (
+    <div className="mob mob-termpage">
+      {err
+        ? <div className="mob-err">⚠ {err} <button className="mob-btn ghost" onClick={close}>Back to chat</button></div>
+        : <div className="mob-empty">Opening terminal…</div>}
+    </div>
+  );
+}
+
+function MobileList() {
   const [projects, setProjects] = useState([]);
   const [projectId, setProjectId] = useState(null);
   const [fleet, setFleet] = useState(null);
@@ -529,13 +590,17 @@ export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
           </div>
         </div>
         <div className="mob-dactions">
+          {xell.zee_id && (
+            <a className="mob-term mob-term-full" href={terminalHref(projectName, xell.id)} target="_blank" rel="noopener"
+               title="full-screen terminal in a new tab" aria-label="open full-screen terminal in a new tab">⛶</a>
+          )}
           <button className="mob-term" onClick={() => setTermOpen((v) => !v)} title="terminal">⌨</button>
           <button className="mob-term mob-menu-btn" onClick={() => setMenuOpen((v) => !v)}
                   title="context actions" aria-label="xell actions" aria-expanded={menuOpen}>⋮</button>
         </div>
       </header>
 
-      {termOpen && <TerminalSheet x={xell} onClose={() => setTermOpen(false)} />}
+      {termOpen && <TerminalSheet x={xell} projectName={projectName} onClose={() => setTermOpen(false)} />}
       {directivesOpen && <DirectivesSheet x={xell} onClose={() => setDirectivesOpen(false)} />}
       {menuOpen && (
         <XellMenu x={xell} projectName={projectName} items={menuItems}
@@ -1007,7 +1072,7 @@ export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDif
 }
 
 // ── terminal: deep-link into the xell's viewer ──────────────────────────────────
-export function TerminalSheet({ x, onClose }) {
+export function TerminalSheet({ x, projectName, onClose }) {
   useEscape(onClose);
   const url = x.viewer_url;
   const kind = x.viewer_kind;
@@ -1025,6 +1090,13 @@ export function TerminalSheet({ x, onClose }) {
     <div className="mob-sheet-back" onClick={onClose}>
       <div className="mob-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="mob-sheet-title">Terminal</div>
+        {x.zee_id && (
+          <div className="mob-sheet-body">
+            <a className="mob-btn mob-btn-big" href={terminalHref(projectName, x.id)}
+               target="_blank" rel="noopener" onClick={onClose}>⛶ Open full-screen terminal in a new tab</a>
+            <p className="mob-sheet-hint">The live in-house terminal for this zee, maximised in its own tab.</p>
+          </div>
+        )}
         {url ? (
           <div className="mob-sheet-body">
             <p className="mob-sheet-hint">
