@@ -744,11 +744,18 @@ export function ChatPane({ xell, msgs, convo }) {
   const atBottomRef = useRef(true);
   const [unseen, setUnseen] = useState(0);
   const lastLenRef = useRef(0);
+  // Only the READER can unpin: content arriving (a poll, the conversation landing after the
+  // messages) changes scrollHeight and fires scroll events too, and reading those as "scrolled up"
+  // opened every long chat half-way up with a "↓ 50 new" pill. So unpin only when scrollTop went
+  // DOWN while the content height stayed put — that is a human scrolling up.
+  const lastGeomRef = useRef({ top: 0, height: 0 });
   const onScroll = () => {
     const el = scrollRef.current;
     if (!el) return;
-    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-    if (atBottomRef.current) setUnseen(0);
+    const last = lastGeomRef.current;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 60) { atBottomRef.current = true; setUnseen(0); }
+    else if (el.scrollTop < last.top - 2 && el.scrollHeight === last.height) atBottomRef.current = false;
+    lastGeomRef.current = { top: el.scrollTop, height: el.scrollHeight };
   };
   const toBottom = (smooth) => {
     // scroll the MESSAGE LIST only — scrollIntoView would also scroll every ancestor, the page included

@@ -38,14 +38,14 @@ const CTRL_PREFIX = '\u0000ZH';
 // ✱/⚒ chips (gated on `explorerZeeId` — a container shell has no feed to filter).
 // `xell` ({ id, slug }, cxell zees only) lights up 💬 talk — the composer that CONVERSES with the
 // zee whether or not it is mid-turn (see the talk block below).
-export function TerminalModal({ wsPath, title, prod = false, foot = null, explorerZeeId = null, explorerContainer = null, xell = null, onClose }) {
+export function TerminalModal({ wsPath, title, prod = false, foot = null, explorerZeeId = null, explorerContainer = null, xell = null, startFull = false, onClose }) {
   const holder = useRef(null);
   const termRef = useRef(null);   // termHost handle (xterm or wterm) — write/focus/getSelection/…
   const wsRef = useRef(null);
   const clipTaRef = useRef(null);
   const reqN = useRef(0);
   const [status, setStatus] = useState('connecting');
-  const [full, setFull] = useState(false);   // maximize the modal; the ResizeObserver refits + resizes the PTY
+  const [full, setFull] = useState(!!startFull);   // maximize the modal; the ResizeObserver refits + resizes the PTY
   const [showFx, setShowFx] = useState(false);       // file-explorer panel open?
   const [fxReq, setFxReq] = useState(null);          // { path, n } — a "show file" request into the explorer
   const [clip, setClip] = useState('');              // the IN-APP clipboard: last selection captured here
@@ -387,7 +387,8 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
 // `tmux new -A -s zee` inside the cxell — so this is the same interactive `claude` you'd get over
 // SSH, prompt by prompt, and disconnecting leaves the session running (tmux). The SSH line below
 // is that exact door for Claude Code desktop's "Add SSH host" — the deeplink IS the SSH connection.
-export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, onClose }) {
+// startFull: open already maximised — the /m full-screen terminal tab (MobileChat.jsx TerminalPage).
+export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, startFull = false, onClose }) {
   const [copied, setCopied] = useState(false);
 
   // ssh://zee@127.0.0.1:PORT → a copy-pasteable ssh command (external attach)
@@ -417,6 +418,7 @@ export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, onC
   return <TerminalModal wsPath={`/api/zees/${zeeId}/terminal`} title={slug} foot={foot}
                         explorerZeeId={zeeId}
                         xell={xellId ? { id: xellId, slug } : null}
+                        startFull={startFull}
                         onClose={onClose} />;
 }
 

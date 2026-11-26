@@ -105,6 +105,7 @@ ok(/flex: none/.test(detail) && !/flex: 1[;\s]/.test(detail), '.mob-detail has a
 ok(/flex-shrink: 0/.test(rule('.mob-composer')), 'the composer never shrinks away');
 ok(/min-height: 46px/.test(rule('.mob-in')) && /width: 46px; height: 46px/.test(rule('.mob-send')), 'message box and send button are ≥44px tap targets');
 ok(!src.includes('endRef.current?.scrollIntoView'), 'scroll-to-bottom scrolls the message list, never the page');
+ok(src.includes('el.scrollTop < last.top - 2 && el.scrollHeight === last.height'), 'only a reader scrolling UP unpins the chat — arriving content never does');
 // "I can't switch to regular view from mobile view"
 ok(src.includes('aria-label="switch to the full console"') && src.includes('formatPath({ mobile: false'), 'the /m header links back to the full console (same path, no /m)');
 ok(src.includes('Switch to the full console') && !src.includes('/?project='), 'the ⋮ menu offers it too, on the path URL — not the legacy ?project=');
