@@ -96,6 +96,26 @@ ok(d({ sessionResumable: false }).delivery === 'typed',
 ok(d({ sessionResumable: false }).reason.includes('no session id'),
    '…and the reason says which of the two it was, rather than "typed" with no why');
 
+console.log('\n── A1b. a terminal OPEN on the zee: type into what the human is watching (2026-11-26) ──');
+// Reported: "messaging does not work if the terminal is open — it only works when the terminal is not
+// open". With a terminal attached, the pane holds the interactive `claude --resume`; a background
+// resume ran a SECOND copy of that session the pane never shows, so the human saw nothing happen.
+ok(d({ paneWatched: true }).delivery === 'typed'
+   && /terminal is OPEN/.test(d({ paneWatched: true }).reason),
+   'turn ENDED + a terminal attached → TYPED into the watched pane, and the reason says why');
+ok(d({ paneWatched: true, status: 'working' }).delivery === 'queued',
+   'MID-TURN still QUEUES even with a terminal open — the pane is the read-only feed then');
+ok(d({ paneWatched: true, decommissioned: true }).delivery === 'none'
+   && d({ paneWatched: true, xellStatus: 'retired' }).delivery === 'none',
+   'a watched pane never revives a decommissioned zee or a retired xell');
+ok(d({ paneWatched: false }).delivery === 'resumed', 'terminal closed → the resume path, exactly as before');
+const nudgeSrc = readFileSync(join(ROOT, 'server/src/queenzee/nudge.js'), 'utf8');
+ok(/verdict\.delivery === 'resumed' && mode === 'real' && sshPort\s*&& await cxellPaneWatched\(/.test(nudgeSrc),
+   'sendMessageToXell asks "is a terminal attached?" only when it would resume, and only in the real queenzee');
+const cxSrc = readFileSync(join(ROOT, 'server/src/lib/cxell.js'), 'utf8');
+ok(/tmux list-clients -t \$\{session\}/.test(cxSrc) && /catch \{\s*return false;/.test(cxSrc.slice(cxSrc.indexOf('cxellPaneWatched'))),
+   'the probe counts ATTACHED tmux clients (not agent processes), and any failure keeps the resume');
+
 console.log('\n── A2. nothing may START A TURN on a zee that is gone ──');
 ok(d({ present: false }).delivery === 'none'
    && d({ present: false }).reason === 'no cxell zee for this xell (nothing to message)',
@@ -140,7 +160,9 @@ const dockerLog = () => (existsSync(DOCKER_LOG) ? readFileSync(DOCKER_LOG, 'utf8
 // cxell-talk.test.mjs / nudge-sendkeys.test.mjs use). It records the command it was asked to run.
 const { publicKey } = ensureZeehiveKeypair();
 const allowedPub = utils.parseKey(publicKey);
-const pane = { cmds: [] };
+// cmds = what was TYPED/queued over the pane door; probes = "is a terminal attached?" questions,
+// answered with `clients` attached tmux clients (0 = nobody has the terminal open).
+const pane = { cmds: [], probes: [], clients: 0 };
 const sshd = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (client) => {
   client.on('authentication', (ctx) => {
     if (ctx.method === 'publickey' && ctx.key.algo === allowedPub.type
@@ -153,8 +175,14 @@ const sshd = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').privat
   });
   client.on('ready', () => client.on('session', (accept) => {
     accept().on('exec', (accept2, _r, info) => {
-      pane.cmds.push(info.command);
       const stream = accept2();
+      if (info.command.includes('__ZEE_PANE_CLIENTS__=')) {   // cxellPaneWatched's probe, not a keystroke
+        pane.probes.push(info.command);
+        stream.write(`__ZEE_PANE_CLIENTS__=${pane.clients}\n`);
+        stream.exit(0); stream.end();
+        return;
+      }
+      pane.cmds.push(info.command);
       stream.write('__ZEE_KEYS_SENT__\n');   // "the interactive session took the keystrokes"
       stream.exit(0); stream.end();
     });
@@ -217,6 +245,24 @@ try {
   ok(pane.cmds.length === 0,
      'and NOTHING was typed into the cage pane: one message, one delivery — never both doors, and never '
      + 'the door whose turn nothing in the fleet can see');
+
+  // ── B1b. the same finished zee WITH A TERMINAL OPEN: typed into the pane the human watches ──
+  console.log('\n── B1b. a terminal is open on a finished zee (reported 2026-11-26) ──');
+  ok(pane.probes.length >= 1 && /tmux list-clients -t zee/.test(pane.probes[0]),
+     'B1 asked the cage whether a terminal was attached before resuming (and was told 0)');
+  const watched = await mkXell('msgfin-watched');
+  await mkZee(watched.id, { sid: '9b0b0b0b-1111-4222-8333-444444444444', status: 'idle', stopReason: 'end_turn' });
+  pane.cmds.length = 0; pane.clients = 1;
+  const dockerBeforeWatched = dockerLog().length;
+  const rw = await nudge.sendMessageToXell(watched.id, { text: 'are you there?', by: 'human@console' });
+  pane.clients = 0;
+  ok(rw.sent === true && rw.delivery === 'typed' && /terminal is OPEN/.test(rw.delivery_reason || ''),
+     `with a terminal attached the answer is TYPED, and says why (delivery=${rw.delivery})`);
+  ok(await waitFor(() => pane.cmds.length > 0) && /send-keys/.test(pane.cmds[0] || '') && /are you there\?/.test(pane.cmds[0] || ''),
+     'the message was typed into the zee pane — the session the open terminal is showing');
+  await sleep(300);
+  ok(dockerLog().length === dockerBeforeWatched,
+     'and NO hidden second copy of the session was resumed behind the human\'s back');
 
   // ── B2. a MID-TURN zee still queues, over the pane door, and is reported as queued ──────────
   console.log('\n── B2. unchanged: a zee MID-TURN is queued in its cage ──');

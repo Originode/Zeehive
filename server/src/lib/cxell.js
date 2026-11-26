@@ -2382,6 +2382,25 @@ function sshExecInCxell({ sshPort, slug, cmd, timeoutMs = 20000 }) {
   });
 }
 
+// IS A HUMAN WATCHING THIS ZEE'S PANE RIGHT NOW? True iff a tmux CLIENT is attached to the cage's
+// `zee` session — which is exactly "a dashboard terminal is open on it" (terminal-bridge.js attaches
+// with `tmux new -A -s zee`, and closing the tab detaches). Not the same question as cxellZeeActive:
+// the interactive session stays in the pane after the terminal closes, so "an agent process exists"
+// stays true for the life of the cage; an attached CLIENT is what goes away. Runs as the zee user
+// over the same SSH door the keystrokes use (the tmux server is that user's). Any failure → false,
+// which keeps the delivery the queenzee would have chosen anyway.
+export const PANE_CLIENTS_MARK = '__ZEE_PANE_CLIENTS__=';
+export async function cxellPaneWatched({ sshPort, slug, session = 'zee', timeoutMs = 8000 }) {
+  try {
+    const r = await sshExecInCxell({ sshPort, slug, timeoutMs,
+      cmd: `echo ${PANE_CLIENTS_MARK}$(tmux list-clients -t ${session} 2>/dev/null | wc -l)` });
+    const m = new RegExp(`${PANE_CLIENTS_MARK}\\s*(\\d+)`).exec(String(r?.out || ''));
+    return !!m && Number(m[1]) > 0;
+  } catch {
+    return false;
+  }
+}
+
 // ── TALKING TO A ZEE, INCLUDING ONE THAT IS MID-TURN ─────────────────────────────────────────────
 //
 // A cxell's pane has two owners, and only one of them can hear you:

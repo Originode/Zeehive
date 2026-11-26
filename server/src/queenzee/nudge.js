@@ -13,7 +13,7 @@
 // cxell is unreachable.
 import { one } from '../db/pool.js';
 import { logline } from '../lib/logbus.js';
-import { cxellName, nudgeCxellZee, sendKeysToCxellZee, writeFileIntoCxell,
+import { cxellName, nudgeCxellZee, sendKeysToCxellZee, writeFileIntoCxell, cxellPaneWatched,
          refreshCxellOriginMain } from '../lib/cxell.js';
 import { invalidateCrewDiff } from '../lib/managers.js';
 import { adapterFor, usageFrom, resultFrom } from '../lib/cxell-runtimes.js';
@@ -604,7 +604,7 @@ export async function sendMessageToXell(xellId, { text = '', attachments = [], b
     // rather than guessing, and here that only means "cannot resume" — the keystroke path still runs.
     let adapter = null;
     try { adapter = zee ? adapterFor(zee.runtime_key) : null; } catch { /* unknown runtime → no resume */ }
-    const verdict = decideMessageDelivery({
+    const facts = {
       present: !!zee,
       status: zee?.status,
       viewerKind: zee?.viewer_kind,
@@ -612,11 +612,19 @@ export async function sendMessageToXell(xellId, { text = '', attachments = [], b
       xellStatus: zee?.xell_status,
       runtimeResumable: !!adapter?.resumable,
       sessionResumable: !!adapter && (!adapter.needsSid || !!zee?.claude_session_id),
-    });
+    };
+    let verdict = decideMessageDelivery(facts);
     if (verdict.delivery === 'none') return { sent: false, delivery: 'none', reason: verdict.reason };
 
     let sshPort;
     try { sshPort = Number(new URL(zee.viewer_url).port); } catch { /* handled below */ }
+    // A TERMINAL IS OPEN ON THIS ZEE: type into the session the human is watching instead of
+    // resuming a hidden second copy of it (zee-turn.js rule 6b). Asked only when the answer would
+    // otherwise be a resume, and only by the real queenzee — a nested one must not dial a real cage.
+    if (verdict.delivery === 'resumed' && mode === 'real' && sshPort
+        && await cxellPaneWatched({ sshPort, slug: zee.slug })) {
+      verdict = decideMessageDelivery({ ...facts, paneWatched: true });
+    }
     // Only the keystroke deliveries dial the cage's SSH door; a resume goes in over docker exec, so
     // a zee with no viewer port is no longer unreachable just because it cannot be typed at.
     if (!sshPort && verdict.delivery !== 'resumed') {
