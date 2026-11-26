@@ -154,5 +154,36 @@ ok(zt.includes('onSharedClip((r) =>') && zt.includes('readSharedClip()'), 'the t
 ok(/className="tc-text" value=\{clip\}\s*onChange=/.test(zt) && !/className="tc-text" value=\{clip\} readOnly/.test(zt),
    'the tray box is editable: on a phone, long-press → Paste into it is the way in from the device clipboard');
 
+console.log('\nland / ship requests on /m ("let me see ship or land requests in mobile view")');
+const { mobileRequests, requestStatusLabel, reviewSummary } = await import('../web/src/mobileList.js');
+const F = {
+  landing: [
+    { id: 'l1', kind: 'push', status: 'pending', xell_id: 'a', new_sha: 'aaaa1111', requested_at: '2026-11-26T10:00:00Z' },
+    { id: 'l2', kind: 'push', status: 'approved', xell_id: 'b', new_sha: 'bbbb2222', requested_at: '2026-11-26T11:00:00Z' },
+    { id: 'l3', kind: 'pull', status: 'pending', xell_id: 'a', new_sha: 'cccc3333', requested_at: '2026-11-26T12:00:00Z' },
+  ],
+  shipping: [
+    { id: 's1', status: 'pending', xell_id: 'b', commit: 'dddd4444', requested_at: '2026-11-26T09:00:00Z' },
+    { id: 's2', status: 'pending', deferred_at: '2026-11-26T09:30:00Z', xell_id: 'a', commit: 'eeee5555', requested_at: '2026-11-26T09:10:00Z' },
+    { id: 's3', status: 'shipped', xell_id: 'a', commit: 'ffff6666', requested_at: '2026-11-26T13:00:00Z' },
+  ],
+};
+const all = mobileRequests(F);
+ok(all.length === 6, 'every open land request and every live/recent ship is listed');
+ok(all.filter((i) => i.decide).map((i) => i.req.id).join() === 'l1,s1', 'only a pending PUSH landing and a pending, un-deferred ship get buttons — decisions first, newest first');
+ok(!all.find((i) => i.req.id === 'l3').decide && !all.find((i) => i.req.id === 's2').decide, 'a PR (pull) and a deferred ship are receipts, not buttons');
+ok(mobileRequests(F, { xellId: 'a' }).map((i) => i.req.id).sort().join() === 'l1,l3,s2,s3', 'the detail screen narrows to its own xell');
+ok(mobileRequests(null).length === 0 && mobileRequests({}).length === 0, 'no fleet → nothing, no throw');
+ok(requestStatusLabel({ type: 'ship', req: F.shipping[1] }) === 'deferred' && requestStatusLabel({ type: 'ship', req: F.shipping[2] }) === 'shipped ✓'
+   && requestStatusLabel({ type: 'land', req: F.landing[0] }) === 'needs you', 'status pills');
+ok(reviewSummary({ reviews: [] }).tone === 'warn' && /clean/.test(reviewSummary({ reviews: [{ verdict: 'clean', reviewer: 'r1' }] }).text),
+   'the card says whether anyone READ what is being decided');
+const mr = readFileSync(new URL('../web/src/MobileRequests.jsx', import.meta.url), 'utf8');
+ok(/decideLanding\(req\.id, 'approve'\)/.test(mr) && /decideShip\(req\.id, 'approve'\)/.test(mr) && /withdrawLanding\(/.test(mr) && /deferShip\(/.test(mr),
+   'the buttons go through the console\'s own API doors (decideLanding / decideShip / withdrawLanding / deferShip)');
+ok(/CURRENT TIP of main/.test(mr) && /refused for good/.test(mr), 'with the console\'s confirmation words before a ship / a reject');
+ok(src.includes('<MobileRequests fleet={fleet} onDone={refresh} />') && src.includes('<MobileRequests fleet={fleet} xellId={xell.id}'),
+   'shown on the list screen and on each xell\'s own screen');
+
 console.log(fail ? `\n✗ ${fail} FAILED` : '\n✓ all passed');
 process.exit(fail ? 1 : 0);

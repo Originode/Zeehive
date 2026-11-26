@@ -4082,6 +4082,40 @@ html.mob-page .zeeterm.full { height: 100dvh; max-height: 100dvh; }
   border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
 .mob-delivery.ok { border-color: color-mix(in srgb, var(--up) 40%, var(--line)); }
 .mob-delivery.wait { border-color: color-mix(in srgb, #e0a53b 50%, var(--line)); color: var(--text); }
+/* LAND / SHIP REQUESTS (MobileRequests.jsx) */
+.mob-reqs { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 2px; }
+.mob-reqs.compact { margin: 8px 10px 0; flex-shrink: 0; max-height: 45vh; max-height: 45dvh; overflow-y: auto; }
+.mob-reqs-title { font-size: 13px; font-weight: 700; color: #f2c518; padding: 0 2px; }
+.mob-req { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted);
+  border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
+.mob-req.land.decide { border-left-color: #e5554e; }
+.mob-req.ship.decide { border-left-color: #ef5a3c; }
+.mob-req.st-shipped { border-left-color: var(--up); }
+.mob-req.st-failed { border-left-color: var(--down); }
+.mob-req-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mob-req-kind { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+.mob-req-who { font-weight: 700; font-size: 14px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mob-req-status { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.mob-req-status.st-pending { color: #f2c518; border-color: color-mix(in srgb, #f2c518 45%, var(--line)); }
+.mob-req-status.st-shipped { color: var(--up); }
+.mob-req-status.st-failed { color: var(--down); }
+.mob-req-line { font-size: 13px; color: var(--text); word-break: break-word; }
+.mob-req-line code, .mob-req-commits code { font-size: 12px; background: var(--panel2); border-radius: 4px; padding: 0 4px; }
+.mob-req-when { color: var(--muted); font-size: 12px; }
+.mob-req-reason { font-size: 13px; color: var(--muted); line-height: 1.4; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.mob-req-meta { font-size: 12px; color: var(--muted); }
+.mob-req-review.ok { color: var(--up); }
+.mob-req-review.warn { color: #e0a53b; }
+.mob-req-more { align-self: flex-start; background: none; border: none; color: var(--accent); font-size: 12px;
+  font-weight: 600; padding: 4px 0; cursor: pointer; }
+.mob-reqs-done { padding-left: 2px; }
+.mob-req-commits { margin: 0; padding-left: 16px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.mob-req-actions { display: flex; gap: 8px; margin-top: 4px; }
+.mob-req-actions .mob-btn { flex: 1; min-height: 44px; font-size: 14px; }
+.mob-req-approve { background: var(--up); color: #0d1017; }
+.mob-req-reject { color: var(--down); }
 .mob-chat-bar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; flex-shrink: 0; }
 .mob-find-count { padding: 0 14px; }
 .mob-msgs { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;

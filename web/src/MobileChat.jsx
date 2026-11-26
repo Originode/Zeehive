@@ -15,6 +15,7 @@ import {
   deliveryNote,
 } from './mobileList.js';
 import { writeSharedClip, chatTranscript, copyToOs } from './sharedClip.js';
+import MobileRequests from './MobileRequests.jsx';
 // Re-exported so a render test can assert the menu is exactly the hexagon's list.
 export { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 
@@ -390,6 +391,7 @@ function MobileList() {
     <div className="mob">
       {selected ? (
         <XellDetail xell={selected} projectName={project?.name} diffs={diffs}
+                    fleet={fleet} onDecided={refresh}
                     refreshDiffs={() => loadDiffs(projectId)}
                     onBack={closeXell} />
       ) : (
@@ -475,6 +477,9 @@ function MobileList() {
           {notice && <div className="mob-notice" onClick={() => setNotice(null)}>{notice} <span className="mob-x">✕</span></div>}
           {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
 
+          {/* LAND / SHIP REQUESTS — the human gates, answerable from the phone (MobileRequests.jsx) */}
+          <MobileRequests fleet={fleet} onDone={refresh} />
+
           <div className="mob-count">
             <span className="mob-count-txt">
               {status
@@ -534,7 +539,7 @@ export function XellBox({ x, onClick }) {
 }
 
 // ── detail: header + tabs (Activity / Chat) ─────────────────────────────────────
-export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
+export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack, fleet = null, onDecided = null }) {
   const [tab, setTab] = useState('chat');
   const [turns, setTurns] = useState([]);
   const [msgs, setMsgs] = useState([]);
@@ -608,6 +613,9 @@ export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
         <XellMenu x={xell} projectName={projectName} items={menuItems}
                   onSurface={onSurface} onClose={() => setMenuOpen(false)} refreshDiffs={refreshDiffs} />
       )}
+
+      {/* this xell's own land / ship requests, answerable right here */}
+      <MobileRequests fleet={fleet} xellId={xell.id} onDone={onDecided} compact />
 
       <div className="mob-tabs">
         <button className={`mob-tab${tab === 'obs' ? ' on' : ''}`} onClick={() => setTab('obs')}>

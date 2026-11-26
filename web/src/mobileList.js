@@ -108,3 +108,47 @@ export function deliveryNote(r) {
       return { tone: 'ok', text: 'Sent.' };
   }
 }
+
+// ── LAND / SHIP REQUESTS on /m ──
+// The fleet read model already carries them (fleet.landing: open land_requests; fleet.shipping:
+// open ships + those that finished in the last 15 min) — the console's LandingPanel / ShipPanel read
+// the very same arrays. This only decides which ones are a DECISION (buttons) and which are a
+// RECEIPT (status only), newest first. `xellId` narrows to one xell (the detail screen).
+//   land: kind 'push' + status 'pending' → decide; 'approved' → receipt. A 'pull' (a PR into a
+//         xell's xource) is a different card the console answers — shown as a receipt, no buttons.
+//   ship: status 'pending' and not deferred → decide; deferred / approved / shipping / shipped /
+//         failed → receipt.
+export function mobileRequests(fleet, { xellId = null } = {}) {
+  const mine = (r) => !xellId || r?.xell_id === xellId;
+  const out = [];
+  for (const r of fleet?.landing || []) {
+    if (!r || !mine(r)) continue;
+    out.push({ type: 'land', req: r, decide: r.kind !== 'pull' && r.status === 'pending',
+               at: r.requested_at });
+  }
+  for (const r of fleet?.shipping || []) {
+    if (!r || !mine(r)) continue;
+    out.push({ type: 'ship', req: r, decide: r.status === 'pending' && !r.deferred_at,
+               at: r.requested_at });
+  }
+  return out.sort((a, b) => (Number(b.decide) - Number(a.decide))
+    || (new Date(b.at || 0) - new Date(a.at || 0)));
+}
+
+// The words on a request's status pill.
+export function requestStatusLabel({ type, req }) {
+  if (type === 'ship' && req?.status === 'pending' && req?.deferred_at) return 'deferred';
+  if (type === 'land' && req?.kind === 'pull') return 'PR';
+  return ({ pending: 'needs you', approved: type === 'ship' ? 'approved — deploying' : 'approved',
+            shipping: 'deploying…', shipped: 'shipped ✓', failed: 'failed' })[req?.status] || req?.status || '—';
+}
+
+// Has anyone READ what is being decided? (the `reviews` the fleet attaches per sha)
+export function reviewSummary(req) {
+  const rv = Array.isArray(req?.reviews) ? req.reviews : [];
+  if (!rv.length) return { tone: 'warn', text: 'not reviewed' };
+  const latest = rv[0];
+  return latest.verdict === 'clean'
+    ? { tone: 'ok', text: `reviewed clean by ${latest.reviewer}` }
+    : { tone: 'warn', text: `${latest.verdict} — ${latest.reviewer}` };
+}
