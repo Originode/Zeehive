@@ -3882,8 +3882,49 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-list { display: flex; flex-direction: column; flex: 1; padding: 0 12px calc(16px + env(safe-area-inset-bottom)); }
 
 /* header */
-.mob-top { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 14px 2px 10px; position: sticky; top: 0; z-index: 5; background: var(--bg); }
+.mob-top { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 0; z-index: 5;
+  background: var(--bg); margin: 0 -12px; padding: calc(12px + env(safe-area-inset-top)) 14px 8px;
+  border-bottom: 1px solid var(--line); }
+.mob-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mob-top-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.mob-icon-btn { background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+  border-radius: 10px; width: 36px; height: 36px; font-size: 17px; cursor: pointer; line-height: 1; }
+.mob-icon-btn:active { border-color: var(--accent); }
+.mob-icon-btn.spin { animation: mob-spin .8s linear infinite; }
+@keyframes mob-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .mob-icon-btn.spin { animation: none; opacity: .6; } }
+
+/* search bar — the list's (sticky, under the title) and the chat's find box share it */
+.mob-search { display: flex; align-items: center; gap: 6px; background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 12px; padding: 0 4px 0 10px; min-height: 40px; }
+.mob-search:focus-within { border-color: var(--accent); }
+.mob-search-ic { font-size: 13px; opacity: .7; }
+.mob-search-in { flex: 1; min-width: 0; background: none; border: none; color: var(--text);
+  font-size: 16px; /* 16px: iOS zooms the page on focus below this */ font-family: inherit; padding: 9px 0; }
+.mob-search-in:focus { outline: none; }
+.mob-search-in::-webkit-search-cancel-button { display: none; }
+.mob-search-clear { background: none; border: none; color: var(--muted); font-size: 14px;
+  width: 32px; height: 32px; cursor: pointer; border-radius: 8px; flex-shrink: 0; }
+.mob-search-sm { flex: 1; min-height: 34px; }
+.mob-search-sm .mob-search-in { padding: 6px 0; }
+
+/* filter chips + sort — one horizontally scrollable row, never wraps on a narrow phone */
+.mob-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; }
+.mob-chips::-webkit-scrollbar { display: none; }
+.mob-chip { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
+  padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.mob-chip.on { color: var(--accent); border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel2)); }
+.mob-chip.hot:not(.on) { color: #f2c518; border-color: color-mix(in srgb, #f2c518 45%, var(--line)); }
+.mob-chip-n { font-size: 11px; background: color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 999px; padding: 0 6px; min-width: 18px; text-align: center; }
+.mob-sort { margin-left: auto; flex-shrink: 0; appearance: none; -webkit-appearance: none;
+  background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+  padding: 6px 24px 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M1 1l3 3 3-3' stroke='%238b97a8' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; }
 .mob-top-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mob-logo { font-size: 22px; color: var(--accent); }
 .mob-top-txt { min-width: 0; }
@@ -3905,7 +3946,7 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-prompt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   padding: 10px; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; }
 .mob-prompt-ta { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
-  border-radius: 8px; padding: 9px 10px; font-size: 14px; font-family: inherit; resize: vertical; }
+  border-radius: 8px; padding: 9px 10px; font-size: 16px; font-family: inherit; resize: vertical; }
 .mob-prompt-ta:focus { outline: none; border-color: var(--accent); }
 .mob-prompt-actions { display: flex; justify-content: flex-end; }
 .mob-btn { background: var(--accent); color: #fff; border: none; border-radius: 8px;
@@ -3914,7 +3955,10 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
 
 /* status / notices */
-.mob-count { color: var(--muted); font-size: 12px; padding: 2px 4px 8px; }
+.mob-count { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  color: var(--muted); font-size: 12px; padding: 8px 4px; }
+.mob-ago { opacity: .75; white-space: nowrap; }
+.mob-empty-btn { margin-top: 12px; }
 .mob-notice { background: color-mix(in srgb, var(--up) 12%, var(--panel)); color: var(--text);
   border: 1px solid color-mix(in srgb, var(--up) 40%, var(--line)); border-radius: 8px;
   padding: 8px 10px; font-size: 13px; margin: 2px 0 8px; cursor: pointer; }
@@ -3928,8 +3972,9 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 /* xell boxes */
 .mob-boxes { display: flex; flex-direction: column; gap: 8px; }
 .mob-box { display: flex; flex-direction: column; gap: 4px; text-align: left; width: 100%;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  padding: 11px 12px; color: var(--text); cursor: pointer; font: inherit; }
+  background: var(--panel); border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px;
+  padding: 11px 12px; color: var(--text); cursor: pointer; font: inherit;
+  -webkit-tap-highlight-color: transparent; }
 .mob-box:active { border-color: var(--accent); background: var(--panel2); }
 .mob-box-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mob-box-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis;
@@ -3944,9 +3989,13 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-box-meta { white-space: nowrap; }
 
 /* detail header */
-.mob-detail { display: flex; flex-direction: column; flex: 1; width: 100%; min-height: 100vh; min-height: 100dvh; }
-.mob-dtop { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px;
-  border-bottom: 1px solid var(--line); }
+/* The detail screen is EXACTLY the viewport tall: header + tabs stay put and only the activity
+   list / the message list scroll, so the composer is always on screen (it used to sit at the end
+   of a page that grew with the conversation). */
+.mob-detail { display: flex; flex-direction: column; flex: 1; width: 100%;
+  height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.mob-dtop { display: flex; align-items: center; gap: 8px;
+  padding: calc(12px + env(safe-area-inset-top)) 10px 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .mob-back { background: none; border: none; color: var(--text); font-size: 22px; cursor: pointer;
   padding: 4px 8px 4px 2px; }
 .mob-dtop-mid { flex: 1; min-width: 0; }
@@ -3961,14 +4010,17 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-menu-btn { font-size: 20px; line-height: 1; }
 
 /* tabs */
-.mob-tabs { display: flex; gap: 4px; padding: 8px 10px 4px; }
+.mob-tabs { display: flex; gap: 4px; padding: 8px 10px 4px; flex-shrink: 0; }
+.mob-tab-n { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent); }
 .mob-tab { flex: 1; background: none; border: 1px solid var(--line); color: var(--muted);
   padding: 7px 0; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mob-tab.on { color: var(--accent); border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--panel2)); }
 
 /* observability (activity) */
-.mob-obs { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 16px; overflow-y: auto; }
+.mob-obs { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0;
+  padding: 8px 10px calc(16px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
 .mob-turn { border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
   overflow: hidden; }
 .mob-turn.open { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
@@ -3996,9 +4048,14 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
   padding: 0 4px; font-size: 11px; color: var(--muted); word-break: break-all; }
 
 /* chat */
-.mob-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.mob-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 12px; }
+.mob-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+.mob-chat-bar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; flex-shrink: 0; }
+.mob-find-count { padding: 0 14px; }
+.mob-msgs { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;
+  flex-direction: column; gap: 6px; padding: 10px 12px; }
+.mob-jump { position: absolute; left: 50%; transform: translateX(-50%); bottom: 72px; z-index: 3;
+  background: var(--accent); color: #fff; border: none; border-radius: 999px; padding: 7px 14px;
+  font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
 .mob-msg { display: flex; }
 .mob-msg.mine { justify-content: flex-end; }
 .mob-msg.theirs { justify-content: flex-start; }
@@ -4029,11 +4086,11 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
   background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
 .mob-composer-row { display: flex; align-items: flex-end; gap: 8px; }
 .mob-in { flex: 1; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
-  border-radius: 18px; padding: 9px 13px; font-size: 14px; font-family: inherit; resize: none;
-  max-height: 100px; }
+  border-radius: 18px; padding: 9px 13px; font-size: 16px; font-family: inherit; resize: none;
+  line-height: 1.35; max-height: 140px; overflow-y: auto; }
 .mob-in:focus { outline: none; border-color: var(--accent); }
 .mob-send { background: var(--accent); color: #fff; border: none; border-radius: 50%;
-  width: 36px; height: 36px; font-size: 15px; cursor: pointer; flex-shrink: 0; }
+  width: 40px; height: 40px; font-size: 16px; cursor: pointer; flex-shrink: 0; }
 .mob-send:disabled { opacity: .45; cursor: not-allowed; }
 
 /* terminal sheet */
@@ -4041,7 +4098,17 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
   display: flex; align-items: flex-end; justify-content: center; }
 .mob-sheet { width: 100%; max-width: none; background: var(--panel); border-top: 1px solid var(--line);
   border-radius: 16px 16px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
-  display: flex; flex-direction: column; gap: 10px; }
+  display: flex; flex-direction: column; gap: 10px; max-height: 85vh; max-height: 85dvh; overflow-y: auto;
+  animation: mob-sheet-up .18s ease-out; }
+@keyframes mob-sheet-up { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mob-sheet { animation: none; } }
+/* keyboard focus is visible on /m (a touch tap does not trigger :focus-visible) */
+.mob button:focus-visible, .mob select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a landscape phone / tablet at /m: still edge-to-edge (no width cap — see the header note), but
+   the boxes flow into as many columns as fit instead of one 1200px-wide row each */
+@media (min-width: 720px) {
+  .mob-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
+}
 .mob-sheet-title { font-weight: 700; font-size: 15px; }
 .mob-sheet-body { display: flex; flex-direction: column; gap: 8px; }
 .mob-sheet-hint { color: var(--muted); font-size: 12px; margin: 0; line-height: 1.5; }

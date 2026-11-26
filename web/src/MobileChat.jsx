@@ -8,6 +8,10 @@ import {
 import { hiveColor, hiveStatusLabel } from './hive/status.js';
 import { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 import { findProject, formatPath, legacyProjectParam, parsePath } from './route.js';
+import { searchTokens } from './hive/search.js';
+import {
+  MOB_FILTERS, MOB_SORTS, isFilterKey, isSortKey, visibleXells, filterCounts, chatItemMatches, fmtAgo,
+} from './mobileList.js';
 // Re-exported so a render test can assert the menu is exactly the hexagon's list.
 export { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 
@@ -26,8 +30,42 @@ export { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 // ────────────────────────────────────────────────────────────────────────────────
 
 const XELL_PARAM = 'xell';
+const QUERY_PARAM = 'q';
 const PROJECT_KEY = 'zeehive.project';
+const FILTER_KEY = 'zeehive.mob.filter';
+const SORT_KEY = 'zeehive.mob.sort';
+const THINK_KEY = 'zeehive.mob.thinking';
 const POLL_MS = 5000;
+
+const readStored = (key, valid, fallback) => {
+  try { const v = localStorage.getItem(key); return valid(v) ? v : fallback; } catch { return fallback; }
+};
+const store = (key, v) => { try { localStorage.setItem(key, v); } catch { /* private mode — non-fatal */ } };
+
+// Poll while the page is VISIBLE only. A phone with /m left open in a background tab used to keep
+// hitting the API every 5s; now a hidden page stops, and coming back refreshes at once.
+function useVisiblePoll(fn, ms, deps) {
+  useEffect(() => {
+    let iv = null;
+    const start = () => { if (iv == null) { fn(); iv = setInterval(fn, ms); } };
+    const stop = () => { if (iv != null) { clearInterval(iv); iv = null; } };
+    const onVis = () => (document.hidden ? stop() : start());
+    if (!document.hidden) start();
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop(); document.removeEventListener('visibilitychange', onVis); };
+  }, deps);   // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+// Escape closes a sheet — a hardware keyboard (or a desktop browser at /m) expects it.
+function useEscape(onEscape) {
+  const ref = useRef(onEscape);
+  ref.current = onEscape;
+  useEffect(() => {
+    const h = (e) => { if (e.key === 'Escape') ref.current?.(); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+}
 
 const readParam = (key) => {
   try { return new URLSearchParams(window.location.search).get(key); } catch { return null; }
@@ -110,6 +148,15 @@ export default function MobileChat() {
   const [promptOpen, setPromptOpen] = useState(false);
   const [promptText, setPromptText] = useState('');
   const [dispatching, setDispatching] = useState(false);
+  // search / filter / sort — the query rides the URL (?q=) so a filtered list is a shareable link;
+  // the chip and the sort are a per-device preference (localStorage).
+  const [query, setQuery] = useState(() => readParam(QUERY_PARAM) || '');
+  const [filter, setFilter] = useState(() => readStored(FILTER_KEY, isFilterKey, 'all'));
+  const [sort, setSort] = useState(() => readStored(SORT_KEY, isSortKey, 'urgent'));
+  const [lastOk, setLastOk] = useState(null);   // when the fleet poll last answered
+  const [now, setNow] = useState(Date.now());
+  const [refreshing, setRefreshing] = useState(false);
+  const searchRef = useRef(null);
 
   // The mobile page owns the FULL viewport. Mark <html>/<body> so rules that must NOT leak
   // into the desktop console (height:100%, overflow-x, text-size-adjust) can scope to /m.
@@ -157,23 +204,48 @@ export default function MobileChat() {
     return () => { dead = true; };
   }, []);
 
-  // Poll the fleet read model for the selected project.
+  // Poll the fleet read model for the selected project (paused while the page is hidden).
+  const pidRef = useRef(projectId);
+  pidRef.current = projectId;
+  const loadFleet = async () => {
+    const pid = pidRef.current;
+    if (!pid) return;
+    try {
+      const f = await getFleet(pid);
+      if (pidRef.current !== pid) return;   // the project switched while this was in flight
+      setFleet(f);
+      setXells(f.xells || []);
+      setLastOk(Date.now());
+      setErr(null);
+    } catch (e) { if (pidRef.current === pid) setErr(e.message); }
+  };
+  useVisiblePoll(loadFleet, POLL_MS, [projectId]);
+  // tick the "updated Ns ago" line
+  useEffect(() => { const iv = setInterval(() => setNow(Date.now()), 5000); return () => clearInterval(iv); }, []);
+  const refresh = async () => {
+    setRefreshing(true);
+    try { await Promise.all([loadFleet(), loadDiffs(projectId)]); } finally { setRefreshing(false); }
+  };
+
+  // Keep ?q= in step with the search box (replaceState: typing must not flood history).
+  useEffect(() => { writeParams({ [QUERY_PARAM]: query.trim() || null }); }, [query]);
+  const chooseFilter = (k) => { setFilter(k); store(FILTER_KEY, k); };
+  const chooseSort = (k) => { setSort(k); store(SORT_KEY, k); };
+
+  // `/` or Ctrl/⌘+K focuses the search box on a hardware keyboard (the console's 🔍 keys).
   useEffect(() => {
-    if (!projectId) return;
-    let dead = false;
-    const load = async () => {
-      try {
-        const f = await getFleet(projectId);
-        if (dead) return;
-        setFleet(f);
-        setXells(f.xells || []);
-        setErr(null);
-      } catch (e) { if (!dead) setErr(e.message); }
+    const h = (e) => {
+      if (selId) return;
+      const t = e.target;
+      const editable = !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(String(t.tagName || '')));
+      if (((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') || (e.key === '/' && !editable)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
     };
-    load();
-    const iv = setInterval(load, POLL_MS);
-    return () => { dead = true; clearInterval(iv); };
-  }, [projectId]);
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [selId]);
 
   // The per-xell diffstats (fed to the hexagon's context menu for land/ship readiness).
   // Loaded once per project and refreshed when the ⋮ menu opens — the console only
@@ -189,6 +261,29 @@ export default function MobileChat() {
   useEffect(() => {
     setSelId(readParam(XELL_PARAM) || null);
   }, [projectId]);
+
+  // The phone's BACK gesture closes the detail screen instead of leaving /m: opening a xell PUSHES
+  // one history entry, and popstate reads the selection back out of the URL. A deep-linked xell
+  // (nothing was pushed) still closes with the in-app ← — that just clears the param.
+  const pushedRef = useRef(false);
+  useEffect(() => {
+    const onPop = () => { pushedRef.current = false; setSelId(readParam(XELL_PARAM) || null); };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+  const openXell = (id) => {
+    setSelId(id);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set(XELL_PARAM, id);
+      window.history.pushState(null, '', url);
+      pushedRef.current = true;
+    } catch { writeParams({ [XELL_PARAM]: id }); }
+  };
+  const closeXell = () => {
+    if (pushedRef.current) { pushedRef.current = false; window.history.back(); return; }
+    setSelId(null); writeParams({ [XELL_PARAM]: null });
+  };
 
   const selected = selId ? xells.find((x) => x.id === selId) : null;
   // The selected xell was retired/reaped — drop back to the list.
@@ -220,16 +315,20 @@ export default function MobileChat() {
   };
 
   const status = fleet?.status || null;
+  const shown = visibleXells(xells, { query, filter, sort });
+  const counts = filterCounts(xells, query);
+  const narrowed = !!query.trim() || filter !== 'all';
 
   return (
     <div className="mob">
       {selected ? (
         <XellDetail xell={selected} projectName={project?.name} diffs={diffs}
                     refreshDiffs={() => loadDiffs(projectId)}
-                    onBack={() => { setSelId(null); writeParams({ [XELL_PARAM]: null }); }} />
+                    onBack={closeXell} />
       ) : (
         <div className="mob-list">
           <header className="mob-top">
+           <div className="mob-top-row">
             <div className="mob-top-l">
               <span className="mob-logo">◇</span>
               <div className="mob-top-txt">
@@ -245,9 +344,46 @@ export default function MobileChat() {
                 ) : null}
               </div>
             </div>
-            <button className="mob-new" onClick={() => setPromptOpen((v) => !v)}>
-              <span className="mob-new-ic">＋</span><span className="mob-new-lbl">new zee</span>
-            </button>
+            <div className="mob-top-r">
+              <button className={`mob-icon-btn${refreshing ? ' spin' : ''}`} onClick={refresh}
+                      aria-label="refresh" title="refresh">↻</button>
+              <button className="mob-new" onClick={() => setPromptOpen((v) => !v)} aria-expanded={promptOpen}>
+                <span className="mob-new-ic">{promptOpen ? '✕' : '＋'}</span><span className="mob-new-lbl">new zee</span>
+              </button>
+            </div>
+           </div>
+
+            {/* SEARCH — the console's keyword match (hive/search.js): slug, branch, task, zee,
+                harness, model, status, card title; every keyword must hit. */}
+            <div className="mob-search" role="search">
+              <span className="mob-search-ic" aria-hidden="true">🔍</span>
+              <input ref={searchRef} className="mob-search-in" type="search" value={query}
+                     placeholder="Search xells, tasks, branches…" aria-label="search xells"
+                     enterKeyHint="search" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                     onChange={(e) => setQuery(e.target.value)}
+                     onKeyDown={(e) => {
+                       if (e.key === 'Escape') { setQuery(''); e.currentTarget.blur(); }
+                       if (e.key === 'Enter') e.currentTarget.blur();   // drop the phone keyboard
+                     }} />
+              {query && (
+                <button className="mob-search-clear" onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+                        aria-label="clear search">✕</button>
+              )}
+            </div>
+
+            <div className="mob-chips" role="tablist" aria-label="filter xells">
+              {MOB_FILTERS.map((f) => (
+                <button key={f.key} role="tab" aria-selected={filter === f.key}
+                        className={`mob-chip${filter === f.key ? ' on' : ''}${f.key === 'attention' && counts[f.key] ? ' hot' : ''}`}
+                        onClick={() => chooseFilter(f.key)}>
+                  {f.label}<span className="mob-chip-n">{counts[f.key] ?? 0}</span>
+                </button>
+              ))}
+              <select className="mob-sort" value={sort} onChange={(e) => chooseSort(e.target.value)}
+                      aria-label="sort xells">
+                {MOB_SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+              </select>
+            </div>
           </header>
 
           {promptOpen && (
@@ -273,15 +409,27 @@ export default function MobileChat() {
           {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
 
           <div className="mob-count">
-            {status ? `${status.working} working · ${status.total} xells` : project ? 'loading…' : ''}
+            <span>
+              {status
+                ? (narrowed ? `${shown.length} of ${xells.length} shown · ` : '') + `${status.working} working · ${status.total} xells`
+                : project ? 'loading…' : ''}
+            </span>
+            {lastOk && <span className="mob-ago">updated {fmtAgo(now - lastOk)}</span>}
           </div>
 
           <div className="mob-boxes">
-            {xells.map((x) => (
-              <XellBox key={x.id} x={x}
-                       onClick={() => { setSelId(x.id); writeParams({ [XELL_PARAM]: x.id }); }} />
+            {shown.map((x) => (
+              <XellBox key={x.id} x={x} onClick={() => openXell(x.id)} />
             ))}
-            {!xells.length && !err && <div className="mob-empty">No xells yet — deploy one.</div>}
+            {!xells.length && fleet && !err && <div className="mob-empty">No xells yet — deploy one.</div>}
+            {!!xells.length && !shown.length && (
+              <div className="mob-empty">
+                No xells match{query.trim() ? <> “{query.trim()}”</> : null}
+                {filter !== 'all' ? <> in {MOB_FILTERS.find((f) => f.key === filter)?.label}</> : null}.
+                <div><button className="mob-btn ghost mob-empty-btn"
+                             onClick={() => { setQuery(''); chooseFilter('all'); }}>Show all</button></div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -297,7 +445,7 @@ export function XellBox({ x, onClick }) {
   const up = x.stack?.filter((c) => c.health === 'up').length || 0;
   const task = x.zee_title || x.task_text || null;
   return (
-    <button className="mob-box" onClick={onClick}>
+    <button className="mob-box" onClick={onClick} style={{ borderLeftColor: color }}>
       <span className="mob-box-head">
         <span className="mob-box-name">{x.slug}</span>
         <span className="mob-badge" style={{ background: color, color: '#0d1017' }}>{label}</span>
@@ -329,24 +477,20 @@ export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
   const [directivesOpen, setDirectivesOpen] = useState(false);
   const [err, setErr] = useState(null);
 
-  useEffect(() => {
-    let dead = false;
-    const loadObs = async () => {
-      try { const r = await getXellObservability(xell.id, { limit: 30 }); if (!dead) setTurns(r.turns || []); }
-      catch (e) { if (!dead) setErr(e.message); }
-    };
-    const loadMsgs = async () => {
-      try { const r = await getXellMessages(xell.id); if (!dead) setMsgs(r || []); }
-      catch (e) { if (!dead) setErr(e.message); }
-    };
-    const loadConvo = async () => {
-      try { const r = await getXellConversation(xell.id, { limit: 50 }); if (!dead) setConvo(r?.items || []); }
-      catch (e) { if (!dead) setErr(e.message); }
-    };
-    loadObs(); loadMsgs(); loadConvo();
-    const iv = setInterval(() => { loadObs(); loadMsgs(); loadConvo(); }, POLL_MS);
-    return () => { dead = true; clearInterval(iv); };
-  }, [xell.id]);
+  // Polled while the page is visible (useVisiblePoll); a response for a xell we already left is dropped.
+  const idRef = useRef(xell.id);
+  idRef.current = xell.id;
+  const loadAll = () => {
+    const id = xell.id;
+    const live = () => idRef.current === id;
+    getXellObservability(id, { limit: 30 }).then((r) => { if (live()) setTurns(r.turns || []); })
+      .catch((e) => { if (live()) setErr(e.message); });
+    getXellMessages(id).then((r) => { if (live()) setMsgs(r || []); })
+      .catch((e) => { if (live()) setErr(e.message); });
+    getXellConversation(id, { limit: 50 }).then((r) => { if (live()) setConvo(r?.items || []); })
+      .catch((e) => { if (live()) setErr(e.message); });
+  };
+  useVisiblePoll(loadAll, POLL_MS, [xell.id]);
 
   const color = hiveColor(xell.hive_status);
   const label = hiveStatusLabel(xell);
@@ -391,8 +535,12 @@ export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
       )}
 
       <div className="mob-tabs">
-        <button className={`mob-tab${tab === 'obs' ? ' on' : ''}`} onClick={() => setTab('obs')}>Activity</button>
-        <button className={`mob-tab${tab === 'chat' ? ' on' : ''}`} onClick={() => setTab('chat')}>Chat</button>
+        <button className={`mob-tab${tab === 'obs' ? ' on' : ''}`} onClick={() => setTab('obs')}>
+          Activity{turns.length ? <span className="mob-tab-n">{turns.length >= 30 ? '30+' : turns.length}</span> : null}
+        </button>
+        <button className={`mob-tab${tab === 'chat' ? ' on' : ''}`} onClick={() => setTab('chat')}>
+          Chat{msgs.length ? <span className="mob-tab-n">{msgs.length}</span> : null}
+        </button>
       </div>
 
       {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
@@ -407,6 +555,7 @@ export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
 // The xell's brief — the directive the hexagon's 🧭 opens. The mobile chat shows the
 // text it was given (task_text / zee_title); the full conversation is the Chat tab.
 export function DirectivesSheet({ x, onClose }) {
+  useEscape(onClose);
   const brief = x.zee_title || x.task_text || null;
   return (
     <div className="mob-sheet-back" onClick={onClose}>
@@ -571,9 +720,51 @@ export function ChatPane({ xell, msgs, convo }) {
     ...optimistic,
   ].sort((a, b) => new Date(a.at || 0) - new Date(b.at || 0));
 
+  // The chat's own SEARCH (🔍 in the toolbar) and the 💭 thinking toggle narrow what is drawn;
+  // neither touches what is fetched. Thinking visibility is a per-device preference.
+  const [findOpen, setFindOpen] = useState(false);
+  const [find, setFind] = useState('');
+  const [showThink, setShowThink] = useState(() => readStored(THINK_KEY, (v) => v === '0' || v === '1', '1') === '1');
+  const toggleThink = () => setShowThink((v) => { store(THINK_KEY, v ? '0' : '1'); return !v; });
+  const findTokens = searchTokens(find);
+  const thinkCount = items.filter((it) => it.think).length;
+  const shownItems = items.filter((it) => (showThink || !it.think) && chatItemMatches(it, findTokens));
+
+  // Follow the conversation ONLY while the reader is at the bottom. A human scrolled up to read an
+  // older message used to be yanked down on every 5s poll; now a "↓ new" pill offers the jump.
+  const scrollRef = useRef(null);
+  const atBottomRef = useRef(true);
+  const [unseen, setUnseen] = useState(0);
+  const lastLenRef = useRef(0);
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    if (atBottomRef.current) setUnseen(0);
+  };
+  const toBottom = (smooth) => {
+    endRef.current?.scrollIntoView({ block: 'end', behavior: smooth ? 'smooth' : 'auto' });
+    atBottomRef.current = true; setUnseen(0);
+  };
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' });
-  }, [items.length]);
+    const grew = shownItems.length - lastLenRef.current;
+    lastLenRef.current = shownItems.length;
+    if (findTokens.length) return;                       // searching: leave the reader where they are
+    if (atBottomRef.current) toBottom(false);
+    else if (grew > 0) setUnseen((n) => n + grew);
+  }, [shownItems.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The composer grows with what is typed (up to its CSS max-height), then scrolls.
+  const inRef = useRef(null);
+  useEffect(() => {
+    const el = inRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+  // On a touch keyboard Enter is a NEWLINE (there is no Shift on a phone) — the ➤ button sends.
+  // With a real keyboard, Enter sends and Shift+Enter is a newline, as before.
+  const coarse = (() => { try { return window.matchMedia('(pointer: coarse)').matches; } catch { return false; } })();
 
   const send = async () => {
     const t = text.trim();
@@ -584,14 +775,43 @@ export function ChatPane({ xell, msgs, convo }) {
       if (r?.sent === false && r?.reason) { setErr(r.reason); return; }
       setSent((s) => [...s, { id: `o-${Date.now()}`, at: new Date().toISOString(), body: t }]);
       setText('');
+      toBottom(true);
     } catch (e) { setErr(e.message || String(e)); }
     finally { setBusy(false); }
   };
 
   return (
     <div className="mob-chat">
-      <div className="mob-msgs">
-        {items.map((it) => {
+      <div className="mob-chat-bar">
+        {findOpen ? (
+          <div className="mob-search mob-search-sm">
+            <span className="mob-search-ic" aria-hidden="true">🔍</span>
+            <input className="mob-search-in" type="search" value={find} autoFocus
+                   placeholder="Find in conversation…" aria-label="find in conversation"
+                   enterKeyHint="search" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+                   onChange={(e) => setFind(e.target.value)}
+                   onKeyDown={(e) => {
+                     if (e.key === 'Escape') { e.stopPropagation(); setFind(''); setFindOpen(false); }
+                     if (e.key === 'Enter') e.currentTarget.blur();
+                   }} />
+            <button className="mob-search-clear" onClick={() => { setFind(''); setFindOpen(false); }}
+                    aria-label="close find">✕</button>
+          </div>
+        ) : (
+          <button className="mob-chip" onClick={() => setFindOpen(true)} aria-label="find in conversation">🔍 Find</button>
+        )}
+        {thinkCount > 0 && (
+          <button className={`mob-chip${showThink ? ' on' : ''}`} onClick={toggleThink} aria-pressed={showThink}
+                  title={showThink ? 'hide the thinking stream' : 'show the thinking stream'}>
+            💭<span className="mob-chip-n">{thinkCount}</span>
+          </button>
+        )}
+      </div>
+      {findTokens.length > 0 && (
+        <div className="mob-hint mob-find-count">{shownItems.length} of {items.length} messages match</div>
+      )}
+      <div className="mob-msgs" ref={scrollRef} onScroll={onScroll}>
+        {shownItems.map((it) => {
           if (it.think) {
             return (
               <div key={it.id} className="mob-msg think">
@@ -617,18 +837,26 @@ export function ChatPane({ xell, msgs, convo }) {
           );
         })}
         {!items.length && <div className="mob-empty">No messages yet — say hi.</div>}
+        {!!items.length && !shownItems.length && <div className="mob-empty">Nothing matches “{find.trim()}”.</div>}
         <div ref={endRef} />
       </div>
+      {unseen > 0 && (
+        <button className="mob-jump" onClick={() => toBottom(true)}>↓ {unseen} new</button>
+      )}
       <div className="mob-composer">
         {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
         <div className="mob-composer-row">
           <textarea
+            ref={inRef}
             className="mob-in"
             placeholder="Message the zee…"
             value={text}
             onChange={(e) => setText(e.target.value)}
             rows={1}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+            enterKeyHint={coarse ? 'enter' : 'send'}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && (!coarse || e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+            }}
           />
           <button className="mob-send" onClick={send} disabled={busy || !text.trim()} aria-label="send">➤</button>
         </div>
@@ -647,6 +875,7 @@ export function ChatPane({ xell, msgs, convo }) {
 // swap picker, the done flow).
 export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDiffs }) {
   const [busy, setBusy] = useState(null);   // the kind currently running
+  useEscape(onClose);
   const [msg, setMsg] = useState(null);     // { tone: 'ok'|'err', text }
 
   // The land/ship rows read the per-xell diff; refresh it as the menu opens so the
@@ -759,6 +988,7 @@ export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDif
 
 // ── terminal: deep-link into the xell's viewer ──────────────────────────────────
 export function TerminalSheet({ x, onClose }) {
+  useEscape(onClose);
   const url = x.viewer_url;
   const kind = x.viewer_kind;
   const isWeb = kind === 'web' || (url && /^https?:/.test(url));

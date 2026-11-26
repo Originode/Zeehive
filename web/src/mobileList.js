@@ -1,0 +1,88 @@
+// ── MOBILE LIST: search, filter and sort the /m xell boxes ──
+//
+// The /m list (MobileChat.jsx) used to be every xell of the project in server order, with no way to
+// find one on a phone but scrolling. This module is the RULE behind its search bar, its filter
+// chips and its sort — pure on purpose, so test/mobile-list.test.mjs runs it for real.
+//
+// The keyword match is the console's own (hive/search.js#xellMatches): the same fields, the same
+// AND, so a query finds the same xells on a phone as it does in the honeycomb's 🔍 box.
+import { searchTokens, xellMatches } from './hive/search.js';
+import { hiveHeat } from './hive/status.js';
+
+// The hive keys that ask a HUMAN for something: a held gate (land/ship/prod/seed/manager), a hint,
+// a tend, a done proposal, an environment alert, a quarantine, or a zee gone quiet / a dirty xell.
+// Paused and holding are deliberately NOT here — a human already decided those; nothing is asked.
+export const ATTENTION_KEYS = new Set([
+  'occ-tendRequest', 'occ-envAlert', 'occ-quarantined', 'occ-idle', 'vac-dirty',
+  'occ-landRequest', 'occ-shipRequest', 'occ-prodRequest', 'occ-seedRequest', 'occ-mintRequest',
+  'occ-landHint', 'occ-shipHint', 'occ-doneRequest', 'occ-doneSuggest', 'live-unprotected',
+]);
+
+// The filter chips, in display order. `test` decides membership from a fleet xell row.
+export const MOB_FILTERS = [
+  { key: 'all',       label: 'All',       test: () => true },
+  { key: 'attention', label: 'Needs you', test: (x) => ATTENTION_KEYS.has(x?.hive_status) },
+  { key: 'working',   label: 'Working',   test: (x) => x?.hive_status === 'occ-working' },
+  { key: 'quiet',     label: 'Quiet',
+    test: (x) => x?.hive_status !== 'occ-working' && !ATTENTION_KEYS.has(x?.hive_status) },
+];
+const FILTER_BY_KEY = Object.fromEntries(MOB_FILTERS.map((f) => [f.key, f]));
+export const isFilterKey = (k) => Object.prototype.hasOwnProperty.call(FILTER_BY_KEY, k);
+
+// The sorts. 'server' keeps the fleet read model's own order (what the list always showed);
+// 'urgent' puts the hottest hive status first (the palette's cold→hot scale, hive/status.js);
+// 'name' is alphabetical by slug; 'cost' is the most expensive xell first.
+export const MOB_SORTS = [
+  { key: 'urgent', label: 'Urgent first' },
+  { key: 'server', label: 'Fleet order' },
+  { key: 'name',   label: 'Name' },
+  { key: 'cost',   label: 'Cost' },
+];
+export const isSortKey = (k) => MOB_SORTS.some((s) => s.key === k);
+
+const bySlug = (a, b) => String(a?.slug || '').localeCompare(String(b?.slug || ''));
+const cost = (x) => Number(x?.burn?.cost || 0);
+
+export function sortXells(xells, sort) {
+  const list = [...(xells || [])];
+  if (sort === 'name') return list.sort(bySlug);
+  if (sort === 'cost') return list.sort((a, b) => cost(b) - cost(a) || bySlug(a, b));
+  if (sort === 'urgent') {
+    // stable within one heat: Array.prototype.sort is stable, so ties keep the fleet order
+    return list.sort((a, b) => hiveHeat(b?.hive_status) - hiveHeat(a?.hive_status));
+  }
+  return list;
+}
+
+// How many xells each chip would show for THIS query — so a chip can say "Needs you 3" while the
+// search box narrows the list, and a human sees where the matches are before tapping.
+export function filterCounts(xells, query) {
+  const tokens = searchTokens(query);
+  const hits = (xells || []).filter((x) => xellMatches(x, tokens));
+  return Object.fromEntries(MOB_FILTERS.map((f) => [f.key, hits.filter(f.test).length]));
+}
+
+// The visible list: keyword AND match, then the chip, then the sort. An unknown filter/sort key
+// falls back to 'all' / fleet order rather than showing an empty list.
+export function visibleXells(xells, { query = '', filter = 'all', sort = 'server' } = {}) {
+  const tokens = searchTokens(query);
+  const f = FILTER_BY_KEY[filter] || FILTER_BY_KEY.all;
+  return sortXells((xells || []).filter((x) => xellMatches(x, tokens) && f.test(x)), sort);
+}
+
+// The chat transcript search: does a chat item's body (or who said it) hold every keyword?
+export const chatItemMatches = (item, tokens) => {
+  if (!tokens || !tokens.length) return true;
+  const hay = `${item?.body || ''} ${item?.actor || ''} ${item?.kind || ''}`.toLowerCase();
+  return tokens.every((t) => hay.includes(t));
+};
+
+// "updated 12s ago" — the age of the last successful fleet poll, coarse on purpose.
+export function fmtAgo(ms) {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return '';
+  const s = Math.floor(ms / 1000);
+  if (s < 5) return 'just now';
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  return `${Math.floor(s / 3600)}h ago`;
+}
