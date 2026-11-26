@@ -264,6 +264,31 @@ try {
   ok(dockerLog().length === dockerBeforeWatched,
      'and NO hidden second copy of the session was resumed behind the human\'s back');
 
+  // ── B1c. the zee's ANSWER to the message reaches the captured conversation (2026-11-26) ──
+  // A resumed turn's stdout is stream-json, and nothing used to record it: the zee answered, and the
+  // mobile chat (which reads the captured conversation) never showed it — "messages don't reach".
+  console.log('\n── B1c. a resumed turn\'s reply is captured for the chat ──');
+  const replied = await mkXell('msgfin-replied');
+  await mkZee(replied.id, { sid: '9c0c0c0c-1111-4222-8333-444444444444', status: 'idle', stopReason: 'end_turn' });
+  process.env.DOCKER_FAKE_STREAM_JSON = [
+    JSON.stringify({ type: 'assistant', session_id: '9c0c0c0c-1111-4222-8333-444444444444',
+      message: { role: 'assistant', content: [{ type: 'text', text: 'Got your message — on it now.' }],
+                 usage: { input_tokens: 10, output_tokens: 5 } } }),
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done',
+      usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.001 }),
+  ].join('\n');
+  try {
+    const rr = await nudge.sendMessageToXell(replied.id, { text: 'please confirm', by: 'human@console' });
+    ok(rr.sent === true && rr.delivery === 'resumed', `resumed as before (delivery=${rr.delivery})`);
+    const { conversationForXell } = await import('../server/src/lib/turn-ledger.js');
+    const saw = await waitFor(async () => (await conversationForXell(replied.id))
+      .some((c) => c.kind === 'conversation' && /on it now/.test(c.text)), 6000);
+    ok(saw, 'the zee\'s reply from the RESUMED turn is in the captured conversation the mobile chat reads');
+    const ev = await one(`SELECT count(*)::int AS n, count(turn_id)::int AS with_turn FROM session_event
+                           WHERE xell_id=$1 AND source='cxell-feed'`, [replied.id]);
+    ok(ev.n >= 2 && ev.with_turn === ev.n, `recorded as that turn's feed, every event carrying its turn_id (${ev.n} events)`);
+  } finally { delete process.env.DOCKER_FAKE_STREAM_JSON; }
+
   // ── B2. a MID-TURN zee still queues, over the pane door, and is reported as queued ──────────
   console.log('\n── B2. unchanged: a zee MID-TURN is queued in its cage ──');
   const busy = await mkXell('msgfin-busy');

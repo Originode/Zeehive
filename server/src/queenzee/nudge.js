@@ -25,7 +25,7 @@ import { predecessorActionDigest } from '../lib/predecessor-digest.js';
 // is the TURN LOCK half of the same module: a resume must CLAIM the turn atomically (refusing if one
 // is already in flight) instead of blindly marking 'working' over a live session (TKT-114-B).
 import { markZeeTurn, claimZeeTurn } from '../lib/turn-record.js';
-import { startTurn, endTurn, lastAssistantText, turnBudgetWarningMessage } from '../lib/turn-ledger.js';
+import { startTurn, endTurn, lastAssistantText, turnBudgetWarningMessage, recordTurnOutput } from '../lib/turn-ledger.js';
 import { tokenForSpawn, scrubSecrets } from '../lib/provider-tokens.js';
 import { setTend } from '../lib/status.js';
 import { broadcast } from '../lib/events.js';
@@ -965,7 +965,11 @@ async function nudgeCxell(xellId, { by = 'human', prompt, why = 'nudge', log, on
         // parser could not find one — books zero rather than losing the row's other columns.
         const burn = usageFrom(r?.result);
         const tok = burn.input + burn.output + burn.cacheRead + burn.cacheWrite;
-        logline('nudge', `${zee.slug}: nudge session exited (code ${r?.code ?? '?'}, ${tok} tok, $${burn.cost})`);
+        logline('nudge', `${zee.slug}: nudge session exited (code ${r?.code ?? '?'}, ${tok} tok, ${burn.cost})`);
+        // The turn's own play-by-play — what the zee SAID — into the same feed a spawned turn writes
+        // live, so its answer reaches the captured conversation (the mobile chat). Best-effort.
+        await recordTurnOutput({ turnId: turn?.id, zeeId: zee.id, xellId, sessionId: zee.claude_session_id,
+                                 out: r?.out }).catch(() => 0);
         // A RESUMED TURN CAN DIE THE WAY A SPAWNED ONE DOES — and if nobody notices, the revive
         // ladder is a lie: it promises three attempts and then a human, and neither the second
         // attempt nor the human is reachable when attempt one's death is filed as 'end_turn'. The
