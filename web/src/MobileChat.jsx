@@ -379,10 +379,6 @@ export default function MobileChat() {
                   {f.label}<span className="mob-chip-n">{counts[f.key] ?? 0}</span>
                 </button>
               ))}
-              <select className="mob-sort" value={sort} onChange={(e) => chooseSort(e.target.value)}
-                      aria-label="sort xells">
-                {MOB_SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-              </select>
             </div>
           </header>
 
@@ -409,12 +405,16 @@ export default function MobileChat() {
           {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
 
           <div className="mob-count">
-            <span>
+            <span className="mob-count-txt">
               {status
                 ? (narrowed ? `${shown.length} of ${xells.length} shown · ` : '') + `${status.working} working · ${status.total} xells`
                 : project ? 'loading…' : ''}
+              {lastOk && <span className="mob-ago"> · {fmtAgo(Math.max(0, now - lastOk))}</span>}
             </span>
-            {lastOk && <span className="mob-ago">updated {fmtAgo(now - lastOk)}</span>}
+            <select className="mob-sort" value={sort} onChange={(e) => chooseSort(e.target.value)}
+                    aria-label="sort xells">
+              {MOB_SORTS.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
+            </select>
           </div>
 
           <div className="mob-boxes">

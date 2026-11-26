@@ -3920,7 +3920,7 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-chip.hot:not(.on) { color: #f2c518; border-color: color-mix(in srgb, #f2c518 45%, var(--line)); }
 .mob-chip-n { font-size: 11px; background: color-mix(in srgb, currentColor 16%, transparent);
   border-radius: 999px; padding: 0 6px; min-width: 18px; text-align: center; }
-.mob-sort { margin-left: auto; flex-shrink: 0; appearance: none; -webkit-appearance: none;
+.mob-sort { flex-shrink: 0; appearance: none; -webkit-appearance: none;
   background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
   padding: 6px 24px 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M1 1l3 3 3-3' stroke='%238b97a8' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");
@@ -3955,8 +3955,9 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
 
 /* status / notices */
-.mob-count { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
-  color: var(--muted); font-size: 12px; padding: 8px 4px; }
+.mob-count { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  color: var(--muted); font-size: 12px; padding: 8px 2px 8px 4px; }
+.mob-count-txt { min-width: 0; }
 .mob-ago { opacity: .75; white-space: nowrap; }
 .mob-empty-btn { margin-top: 12px; }
 .mob-notice { background: color-mix(in srgb, var(--up) 12%, var(--panel)); color: var(--text);
