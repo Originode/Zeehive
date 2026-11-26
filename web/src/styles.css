@@ -1295,6 +1295,14 @@ a.cbox:hover { border-color: var(--accent); }
 .term-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
   background: var(--panel2); border-bottom: 1px solid var(--line); }
 .term-title { font-family: 'Cascadia Code', monospace; font-size: 12px; color: var(--text); }
+/* A PHONE-WIDTH terminal (the /m full-screen terminal tab): the toolbar wraps onto its own rows
+   instead of running off the right edge, where ✕ / ⛶ / the feed chips could not be reached. */
+@media (max-width: 640px) {
+  .term-head { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .term-head > span:last-child { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end;
+    margin-left: auto; max-width: 100%; }
+  .term-head .term-x { min-width: 40px; min-height: 40px; }
+}
 .term-x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; }
 .term-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 10px; flex: 1; justify-content: flex-end; }
 .term-chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
