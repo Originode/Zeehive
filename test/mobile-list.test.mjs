@@ -96,5 +96,18 @@ ok(/height: 100dvh/.test(rule('.mob-detail')) && /overflow: hidden/.test(rule('.
 ok(/min-height: 0/.test(rule('.mob-msgs')), 'the message list can shrink, so the composer stays on screen');
 ok(!/(^|[\s,}])\.mob(-list|-detail)?\s*[,{][^}]*max-width: \d/.test(css), 'still edge-to-edge: no width cap on .mob / .mob-list / .mob-detail (7fbb3d56)');
 
+console.log('\nregressions reported from a real phone (human@console, after ship 40675245)');
+// "the send and chat button is so small, way below the bottom of the screen": .mob-detail had
+// flex: 1 (basis 0%) inside .mob, whose height is only a min-height — Chrome resolves that 0% as
+// CONTENT, so a long chat grew the screen to ~15000px and the composer fell off the bottom.
+const detail = rule('.mob-detail');
+ok(/flex: none/.test(detail) && !/flex: 1[;\s]/.test(detail), '.mob-detail has a fixed flex basis, so height: 100dvh holds');
+ok(/flex-shrink: 0/.test(rule('.mob-composer')), 'the composer never shrinks away');
+ok(/min-height: 46px/.test(rule('.mob-in')) && /width: 46px; height: 46px/.test(rule('.mob-send')), 'message box and send button are ≥44px tap targets');
+ok(!src.includes('endRef.current?.scrollIntoView'), 'scroll-to-bottom scrolls the message list, never the page');
+// "I can't switch to regular view from mobile view"
+ok(src.includes('aria-label="switch to the full console"') && src.includes('formatPath({ mobile: false'), 'the /m header links back to the full console (same path, no /m)');
+ok(src.includes('Switch to the full console') && !src.includes('/?project='), 'the ⋮ menu offers it too, on the path URL — not the legacy ?project=');
+
 console.log(fail ? `\n✗ ${fail} FAILED` : '\n✓ all passed');
 process.exit(fail ? 1 : 0);

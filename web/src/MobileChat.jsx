@@ -107,6 +107,10 @@ function openProtocol(url) {
 }
 
 // ── tiny formatters (same shapes the console uses) ────────────────────────────────
+// The full console's address for this page: the same project and node path, without /m.
+const consoleHref = (projectName) =>
+  formatPath({ mobile: false, project: projectName || null, nodes: projectName ? carriedNodes() : [] });
+
 const fmtUsd = (v) => (v === null || v === undefined ? '—' : `$${Number(v).toFixed(4)}`);
 const fmtTok = (v) => {
   const n = Number(v || 0);
@@ -345,6 +349,10 @@ export default function MobileChat() {
               </div>
             </div>
             <div className="mob-top-r">
+              {/* Back to the full console — a same-tab switch to the SAME address without /m (the
+                  console's 📱 Mobile link is the other direction), so project + node path survive. */}
+              <a className="mob-icon-btn mob-console-link" href={consoleHref(project?.name)}
+                 aria-label="switch to the full console" title="Full console">🖥</a>
               <button className={`mob-icon-btn${refreshing ? ' spin' : ''}`} onClick={refresh}
                       aria-label="refresh" title="refresh">↻</button>
               <button className="mob-new" onClick={() => setPromptOpen((v) => !v)} aria-expanded={promptOpen}>
@@ -743,7 +751,9 @@ export function ChatPane({ xell, msgs, convo }) {
     if (atBottomRef.current) setUnseen(0);
   };
   const toBottom = (smooth) => {
-    endRef.current?.scrollIntoView({ block: 'end', behavior: smooth ? 'smooth' : 'auto' });
+    // scroll the MESSAGE LIST only — scrollIntoView would also scroll every ancestor, the page included
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     atBottomRef.current = true; setUnseen(0);
   };
   useEffect(() => {
@@ -886,7 +896,7 @@ export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDif
   // Console-only actions (diff viewer, env panel, swap picker, the done flow) hand off to
   // the full console — the honest place for a surface the mobile chat does not have.
   const openConsole = () => {
-    window.open(`/?project=${encodeURIComponent(projectName || '')}`, '_blank', 'noopener');
+    window.open(consoleHref(projectName), '_blank', 'noopener');
     onClose();
   };
   // Destructive / confirmation verbs keep the same gate the console uses before acting.
@@ -980,6 +990,9 @@ export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDif
             </button>
           ))}
         </div>
+        <a className="mob-menu-item mob-menu-console" href={consoleHref(projectName)}>
+          <span className="mob-menu-lbl">🖥 Switch to the full console</span>
+        </a>
         <button className="mob-sheet-close" onClick={onClose}>Close</button>
       </div>
     </div>
