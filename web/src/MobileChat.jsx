@@ -12,7 +12,9 @@ import { findProject, formatPath, legacyProjectParam, parsePath } from './route.
 import { searchTokens } from './hive/search.js';
 import {
   MOB_FILTERS, MOB_SORTS, isFilterKey, isSortKey, visibleXells, filterCounts, chatItemMatches, fmtAgo,
+  deliveryNote,
 } from './mobileList.js';
+import { writeSharedClip, chatTranscript, copyToOs } from './sharedClip.js';
 // Re-exported so a render test can assert the menu is exactly the hexagon's list.
 export { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 
@@ -620,7 +622,7 @@ export function XellDetail({ xell, projectName, diffs, refreshDiffs, onBack }) {
 
       {tab === 'obs'
         ? <ObsList turns={turns} openTurn={openTurn} setOpenTurn={setOpenTurn} />
-        : <ChatPane xell={xell} msgs={msgs} convo={convo} />}
+        : <ChatPane xell={xell} msgs={msgs} convo={convo} projectName={projectName} />}
     </div>
   );
 }
@@ -733,10 +735,12 @@ export function EventLine({ ev }) {
 }
 
 // ── chat: message bubbles + input ───────────────────────────────────────────────
-export function ChatPane({ xell, msgs, convo }) {
+export function ChatPane({ xell, msgs, convo, projectName = null }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
+  const [note, setNote] = useState(null);   // { tone, text } — what the LAST send actually did
+  const [copied, setCopied] = useState(null);   // the 📋 toast: what was just put on the shared clipboard
   const [sent, setSent] = useState([]);   // optimistic copies of THIS session's sends
   const endRef = useRef(null);
   // API returns newest-first; a chat reads oldest-first. The CAPTURED conversation — the zee's
@@ -854,12 +858,26 @@ export function ChatPane({ xell, msgs, convo }) {
     setBusy(true); setErr(null);
     try {
       const r = await sendXellMessage(xell.id, { text: t });
-      if (r?.sent === false && r?.reason) { setErr(r.reason); return; }
+      // ANY answer that is not sent:true is a failure — it used to need a `reason`, so a refusal
+      // that came back with only an `error` showed as a delivered bubble.
+      const n = deliveryNote(r);
+      setNote(n);
+      if (n.tone === 'err') { setErr(n.text); setNote(null); return; }
       setSent((s) => [...s, { id: `o-${Date.now()}`, at: new Date().toISOString(), body: t }]);
       setText('');
       toBottom(true);
     } catch (e) { setErr(e.message || String(e)); }
     finally { setBusy(false); }
+  };
+
+  // 📋 → the SHARED clipboard (picked up live by the ⛶ full-screen terminal's 📋 tray in its own
+  // tab) and the OS clipboard, best-effort.
+  const copyClip = (txt, what) => {
+    if (!writeSharedClip(txt)) return;
+    copyToOs(txt);
+    setCopied(what);
+    clearTimeout(copyClip.t);
+    copyClip.t = setTimeout(() => setCopied(null), 4000);
   };
 
   return (
@@ -888,7 +906,19 @@ export function ChatPane({ xell, msgs, convo }) {
             💭<span className="mob-chip-n">{thinkCount}</span>
           </button>
         )}
+        {!!shownItems.length && (
+          <button className="mob-chip mob-chip-copyall" onClick={() => copyClip(chatTranscript(shownItems), 'the conversation')}
+                  title="copy the conversation shown — paste it in the full-screen terminal's 📋 tray">📋 Copy chat</button>
+        )}
       </div>
+      {copied && (
+        <div className="mob-copied" role="status">
+          📋 Copied {copied}.{' '}
+          {xell.zee_id
+            ? <>Open the <a href={terminalHref(projectName, xell.id)} target="_blank" rel="noopener">⛶ terminal</a> → 📋 → ⇥ paste.</>
+            : null}
+        </div>
+      )}
       {findTokens.length > 0 && (
         <div className="mob-hint mob-find-count">{shownItems.length} of {items.length} messages match</div>
       )}
@@ -899,7 +929,9 @@ export function ChatPane({ xell, msgs, convo }) {
               <div key={it.id} className="mob-msg think">
                 <div className="mob-think-bubble">
                   <span className="mob-think-body">{it.body}</span>
-                  <span className="mob-msg-meta">💭 thinking · {fmtTime(it.at)}</span>
+                  <span className="mob-msg-meta">💭 thinking · {fmtTime(it.at)}
+                    <button className="mob-copy" onClick={() => copyClip(it.body, 'a thought')} aria-label="copy">📋</button>
+                  </span>
                 </div>
               </div>
             );
@@ -913,6 +945,7 @@ export function ChatPane({ xell, msgs, convo }) {
                   {it.kind && !it.mine ? ` · ${it.kind}` : ''}
                   {it.captured ? ' · spoke' : ''}
                   {it.delivered ? ' · unsent' : ''} · {fmtTime(it.at)}
+                  <button className="mob-copy" onClick={() => copyClip(it.body, 'the message')} aria-label="copy message">📋</button>
                 </span>
               </div>
             </div>
@@ -927,6 +960,9 @@ export function ChatPane({ xell, msgs, convo }) {
       )}
       <div className="mob-composer">
         {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
+        {note && !err && (
+          <div className={`mob-delivery ${note.tone}`} onClick={() => setNote(null)}>{note.text}</div>
+        )}
         <div className="mob-composer-row">
           <textarea
             ref={inRef}

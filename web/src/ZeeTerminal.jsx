@@ -7,6 +7,7 @@ import { baseUrl } from './api.js';
 import { mountTerm } from './termHost.js';
 import { restartXellCage } from './cage.js';
 import { getTermEngine, getTermTheme, setTermTheme } from './termPref.js';
+import { readSharedClip, onSharedClip } from './sharedClip.js';
 
 // A path-ish token a zee tends to "present" in the terminal: web/src/App.jsx, ./server/x.js,
 // /work/repo/…, package.json. Used to offer "show file" on a selection and to strip a pasted
@@ -87,6 +88,15 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
   // lives in the page as real, selectable text — reliable even where the OS clipboard is blocked
   // (remote http origin, iframe). We ALSO mirror to the OS clipboard when that's allowed.
   const capture = (t) => { if (!t) return; setClip(t); setClipOpen(true); toOsClipboard(t); };
+
+  // THE SHARED CLIPBOARD (sharedClip.js): text the /m chat's 📋 buttons copied — in ANOTHER tab —
+  // lands in this tray live, ready for ⇥ paste → terminal. A clip already waiting when the terminal
+  // opens is loaded too (the usual order: copy in the chat, then tap ⛶), without popping the tray.
+  useEffect(() => {
+    const waiting = readSharedClip();
+    if (waiting && Date.now() - waiting.at < 10 * 60 * 1000) setClip((c) => c || waiting.text);
+    return onSharedClip((r) => { setClip(r.text); setClipOpen(true); setFlash('from chat'); setTimeout(() => setFlash(''), 1500); });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -364,9 +374,11 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
                 <span className="tc-title">📋 clipboard{flash && <em className="tc-flash">{flash}</em>}</span>
                 <button className="fx-x" title="Hide" onClick={() => setClipOpen(false)}>✕</button>
               </div>
-              <textarea ref={clipTaRef} className="tc-text" value={clip} readOnly
-                        placeholder="Shift+drag in the terminal to capture text here…"
-                        onFocus={(e) => e.target.select()} />
+              {/* EDITABLE on purpose: on a phone, long-press → Paste into this box is the one way to get
+                  the device clipboard into the terminal (an xterm canvas offers no paste). */}
+              <textarea ref={clipTaRef} className="tc-text" value={clip}
+                        onChange={(e) => setClip(e.target.value)}
+                        placeholder="Shift+drag in the terminal to capture text here — or paste / type here, then ⇥ paste → terminal. The /m chat's 📋 buttons land here too." />
               <div className="tc-actions">
                 <button disabled={!clip} onClick={copyClipOut} title="Select the text and copy to the OS clipboard">⧉ copy</button>
                 <button disabled={!clip} onClick={pasteClipToTerm} title="Type this back into the terminal">⇥ paste → terminal</button>

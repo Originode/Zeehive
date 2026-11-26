@@ -113,13 +113,46 @@ ok(src.includes('Switch to the full console') && !src.includes('/?project='), 't
 console.log('\nthe full-screen terminal tab ("add a button for opening a full screen terminal window in another tab")');
 ok(src.includes("const TERM_PARAM = 'term'") && src.includes('return termId ? <TerminalPage'), '/m?term=<xell id> renders the terminal page');
 ok(/<ZeeTerminal[^>]*startFull/.test(src), 'it opens the console\'s own live terminal, already maximised');
-ok((src.match(/href=\{terminalHref\(projectName, (xell|x)\.id\)\}/g) || []).length === 2
+ok((src.match(/href=\{terminalHref\(projectName, (xell|x)\.id\)\}/g) || []).length >= 2
    && (src.match(/target="_blank"/g) || []).length >= 2, 'a ⛶ header button and a terminal-sheet button open it in a NEW tab');
 ok(src.includes("formatPath({ mobile: true, project: projectName || null })"), 'the tab stays under /m — a new top-level prefix could shadow a project name');
 const term = readFileSync(new URL('../web/src/ZeeTerminal.jsx', import.meta.url), 'utf8');
 ok(term.includes('useState(!!startFull)') && term.includes('startFull={startFull}'), 'ZeeTerminal → TerminalModal honours startFull');
 const mainSrc = readFileSync(new URL('../web/src/main.jsx', import.meta.url), 'utf8');
 ok(/<MobileChat \/>\s*<DialogHost \/>\s*<FileViewerHost \/>/.test(mainSrc), 'the file-viewer/dialog hosts are mounted on /m (the terminal explorer needs them)');
+
+console.log('\nsending: the chat says what the server actually did (2026-11-26, "messages don\'t reach")');
+const { deliveryNote } = await import('../web/src/mobileList.js');
+ok(deliveryNote({ sent: false, error: 'boom' }).tone === 'err' && /boom/.test(deliveryNote({ sent: false, error: 'boom' }).text),
+   'a refusal carrying only `error` (no `reason`) is an ERROR — it used to render as a delivered bubble');
+ok(deliveryNote({ sent: false, reason: 'fleet paused' }).tone === 'err', 'a refusal with a reason is an error too');
+ok(deliveryNote(null).tone === 'err' && deliveryNote({}).tone === 'err', 'no answer / a bare object is never "sent"');
+ok(/Queued/.test(deliveryNote({ sent: true, delivery: 'queued' }).text) && deliveryNote({ sent: true, delivery: 'queued' }).tone === 'wait',
+   'queued says the zee reads it when its turn ends');
+ok(/open terminal/.test(deliveryNote({ sent: true, delivery: 'typed', delivery_reason: 'a terminal is OPEN on this zee' }).text),
+   'typed-into-an-open-terminal says so');
+ok(/reply appears here when that turn ends/.test(deliveryNote({ sent: true, delivery: 'resumed' }).text), 'resumed says when the reply shows up');
+ok(src.includes('const n = deliveryNote(r);') && !src.includes('r?.sent === false && r?.reason'), 'ChatPane routes every answer through deliveryNote');
+
+console.log('\nthe shared clipboard: chat 📋 → the full-screen terminal\'s 📋 tray, across tabs');
+const SC = await import('../web/src/sharedClip.js');
+const mem = (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }; })();
+ok(SC.writeSharedClip('  ', { storage: mem }) === null && SC.readSharedClip({ storage: mem }) === null, 'blank text is not a clip');
+SC.writeSharedClip('hello zee', { storage: mem, now: 42 });
+const rc = SC.readSharedClip({ storage: mem });
+ok(rc?.text === 'hello zee' && rc.at === 42, 'a clip round-trips through storage with its time');
+ok(SC.parseSharedClip('{not json') === null && SC.parseSharedClip(null) === null, 'garbage in storage reads as no clip');
+SC.writeSharedClip('x'.repeat(SC.SHARED_CLIP_MAX + 10), { storage: mem });
+ok(SC.readSharedClip({ storage: mem }).text.length === SC.SHARED_CLIP_MAX, 'a clip is bounded');
+const tr = SC.chatTranscript([{ mine: true, body: 'do X' }, { think: true, body: 'hmm' }, { actor: 'zee', body: 'done X ' }]);
+ok(tr === 'you: do X\n\nzee: done X', 'the transcript is "who: text", oldest first, thinking left out (got ' + JSON.stringify(tr) + ')');
+ok(/zee \(thinking\): hmm/.test(SC.chatTranscript([{ think: true, body: 'hmm' }], { thinking: true })), 'thinking only when asked for');
+ok((src.match(/copyClip\(/g) || []).length >= 3 && src.includes('📋 Copy chat'), 'a 📋 on every message and thought, plus 📋 Copy chat');
+ok(src.includes('href={terminalHref(projectName, xell.id)}') && src.includes('⇥ paste'), 'the copied toast links straight to the ⛶ terminal');
+const zt = readFileSync(new URL('../web/src/ZeeTerminal.jsx', import.meta.url), 'utf8');
+ok(zt.includes('onSharedClip((r) =>') && zt.includes('readSharedClip()'), 'the terminal tray picks up a chat clip live, and one already waiting on open');
+ok(/className="tc-text" value=\{clip\}\s*onChange=/.test(zt) && !/className="tc-text" value=\{clip\} readOnly/.test(zt),
+   'the tray box is editable: on a phone, long-press → Paste into it is the way in from the device clipboard');
 
 console.log(fail ? `\n✗ ${fail} FAILED` : '\n✓ all passed');
 process.exit(fail ? 1 : 0);

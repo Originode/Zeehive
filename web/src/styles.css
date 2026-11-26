@@ -4069,6 +4069,19 @@ html.mob-page .zeeterm.full { height: 100dvh; max-height: 100dvh; }
 
 /* chat */
 .mob-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+/* 📋 copy — small, but a real tap target, tucked into each bubble's meta line */
+.mob-copy { background: none; border: none; color: inherit; opacity: .8; font-size: 13px; cursor: pointer;
+  padding: 2px 4px; margin-left: 6px; min-width: 28px; min-height: 24px; vertical-align: middle; }
+.mob-copy:active { opacity: 1; transform: scale(.92); }
+.mob-chip-copyall { margin-left: auto; }
+.mob-copied { margin: 2px 10px 4px; padding: 7px 10px; border-radius: 8px; font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.mob-copied a { color: var(--accent); font-weight: 700; }
+/* what the LAST send actually did (typed / queued / resumed) — the server's own verdict */
+.mob-delivery { font-size: 12px; line-height: 1.4; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.mob-delivery.ok { border-color: color-mix(in srgb, var(--up) 40%, var(--line)); }
+.mob-delivery.wait { border-color: color-mix(in srgb, #e0a53b 50%, var(--line)); color: var(--text); }
 .mob-chat-bar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; flex-shrink: 0; }
 .mob-find-count { padding: 0 14px; }
 .mob-msgs { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;

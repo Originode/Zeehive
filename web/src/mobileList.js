@@ -86,3 +86,25 @@ export function fmtAgo(ms) {
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   return `${Math.floor(s / 3600)}h ago`;
 }
+
+// What a send ACTUALLY did, in the words a human on a phone needs. The server answers with one of
+// four deliveries (server/src/lib/zee-turn.js decideMessageDelivery); "sent" alone used to cover all
+// of them, so a message that was queued behind a running turn — or refused — read as delivered.
+// Returns { tone: 'ok'|'wait'|'err', text }.
+export function deliveryNote(r) {
+  if (!r || r.sent !== true) {
+    return { tone: 'err', text: `Not delivered — ${r?.reason || r?.error || 'no live zee to reach'}` };
+  }
+  switch (r.delivery) {
+    case 'typed':
+      return { tone: 'ok', text: /terminal is OPEN/i.test(r.delivery_reason || '')
+        ? 'Typed into the zee’s open terminal — it answers there (and here once it is recorded).'
+        : 'Typed into the zee’s live session.' };
+    case 'queued':
+      return { tone: 'wait', text: 'Queued — the zee is mid-turn. It reads this the moment its turn ends.' };
+    case 'resumed':
+      return { tone: 'ok', text: 'Delivered — the zee woke up to act on it. Its reply appears here when that turn ends.' };
+    default:
+      return { tone: 'ok', text: 'Sent.' };
+  }
+}
