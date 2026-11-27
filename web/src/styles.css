@@ -1315,6 +1315,9 @@ a.cbox:hover { border-color: var(--accent); }
    viewport; the modal just grows to fill it. The fit addon's ResizeObserver refits the grid
    (and the cxell terminal re-sends the PTY size) on the toggle. */
 .term.full, .zeeterm.full { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; border-radius: 0; }
+/* a phone's 100vh includes the URL bar, which pushed the bottom rows (and the footer) off-screen;
+   the dynamic viewport is the part actually visible. Browsers without dvh keep the line above. */
+@supports (height: 100dvh) { .term.full, .zeeterm.full { height: 100dvh; max-height: 100dvh; } }
 .term-body { flex: 1; min-height: 0; position: relative; padding: 6px 8px; overflow: hidden; }
 .term-xterm { position: absolute; inset: 6px 8px; }
 .term-xterm .xterm, .term-xterm .xterm-viewport { height: 100%; }
@@ -1334,6 +1337,9 @@ a.cbox:hover { border-color: var(--accent); }
   overscroll-behavior: contain;
   box-sizing: border-box;
   background: var(--term-bg, #0b0e14);
+  /* a finger swipe is scrolled by termHost's touch handler (DOM history, else wheel steps to
+     tmux); a native pan would start before it could tell a swipe from a long-press select. */
+  touch-action: none;
 }
 .term-wterm-host.wterm.has-scrollback { overflow-y: auto !important; }
 .zeeterm-body.term-wterm-host {

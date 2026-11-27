@@ -30,6 +30,10 @@ const QZ = { fill: '#20180a', stroke: '#e8b34b', text: '#f2c76b', line: '#e8b34b
 // SHIP arrows are the exception: they stay for the whole deploy (sticky), driven by fleet.shipping
 // status rather than this TTL — a 45-minute prod build must not go dark after 3.8 seconds.
 const QZ_LINE_MS = 3800;
+// How far a press may travel and still be a CLICK rather than a pan (canvas px, |dx|+|dy|). A mouse
+// is steady; a fingertip tap routinely drifts 5-10px between down and up.
+const MOUSE_TAP_SLOP = 4;
+const TOUCH_TAP_SLOP = 14;
 const QZ_LINE_MAX = 14;
 // The QUEENZEE node's brand mark — static asset next to the provider coins under public/.
 const QZ_LOGO = '/zeehive-logo.svg';
@@ -1356,7 +1360,8 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     const [mx, my] = relPos(e);
     pointersRef.current.set(e.pointerId, { x: mx, y: my });
     if (pointersRef.current.size === 1) {
-      dragRef.current = { mx, my, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
+      dragRef.current = { mx, my, vx: viewRef.current.x, vy: viewRef.current.y, moved: false,
+                          touch: e.pointerType === 'touch' || e.pointerType === 'pen' };
       pinchRef.current = null;
     } else {
       // second (or later) finger: hand the gesture over to the pinch
@@ -1385,7 +1390,10 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     }
     const d = dragRef.current;
     if (d) {
-      if (Math.abs(mx - d.mx) + Math.abs(my - d.my) > 4) d.moved = true;
+      // A finger is not a mouse: a TAP wobbles several px between down and up, and at the mouse's
+      // 4px every such tap became a tiny PAN — the honeycomb nudged and the click never fired, which
+      // read on a phone as "something is on top of the hexagons eating my taps". Touch gets a slop.
+      if (Math.abs(mx - d.mx) + Math.abs(my - d.my) > (d.touch ? TOUCH_TAP_SLOP : MOUSE_TAP_SLOP)) d.moved = true;
       if (d.moved) {
         viewRef.current.x = d.vx + (mx - d.mx);
         viewRef.current.y = d.vy + (my - d.my);
@@ -1515,6 +1523,12 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     const d = dragRef.current;
     dragRef.current = null;
     canvasRef.current.style.cursor = 'default';
+    // A finger has no hover: the tooltips a touch drew while it was down would otherwise stay
+    // pinned over the honeycomb after the finger lifted (there is no mouseleave to clear them).
+    if (e.pointerType === 'touch') {
+      hideXellTooltip();
+      if (tipRef.current.el) { tipRef.current.kind = null; tipRef.current.el.style.display = 'none'; }
+    }
     if (wasPinching) return;                                 // a lifted pinch finger is not a click
     if (d?.moved) return;                                    // it was a pan, not a click
     if (e.button !== 0) return;                              // a RIGHT release is the context menu's, not a click

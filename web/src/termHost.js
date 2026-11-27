@@ -302,21 +302,81 @@ async function mountWterm(el, opts) {
       : e.deltaMode === 2 ? e.deltaY * (term.rows || 24)
       : e.deltaY / 40;
     const steps = Math.min(12, Math.max(1, Math.round(Math.abs(lineDelta)) || 1));
-    const btn = e.deltaY < 0 ? 64 : 65; // SGR extended: wheel up / wheel down
+    wheelToPty(steps, e.deltaY < 0, e.clientX, e.clientY);
+  };
+  // SGR extended wheel events (64 = up, 65 = down) at the grid cell under (x, y). The row is
+  // viewport-relative (not scrollTop) — the mouse protocol is about the grid.
+  const rowHeight = () => parseFloat(getComputedStyle(el).getPropertyValue('--term-row-height')) || 17;
+  const wheelToPty = (steps, up, x, y) => {
+    if (!sendData || steps < 1) return;
+    const btn = up ? 64 : 65;
     let col = 1, row = 1;
     try {
-      const rh = parseFloat(getComputedStyle(el).getPropertyValue('--term-row-height')) || 17;
       const ch = measureCh(el) || 8;
       const rect = el.getBoundingClientRect();
-      col = Math.max(1, Math.min(term.cols || 80, Math.floor((e.clientX - rect.left) / ch) + 1));
-      // row is viewport-relative (not scrollTop) — mouse protocol is about the grid
-      row = Math.max(1, Math.min(term.rows || 24, Math.floor((e.clientY - rect.top) / rh) + 1));
+      col = Math.max(1, Math.min(term.cols || 80, Math.floor((x - rect.left) / ch) + 1));
+      row = Math.max(1, Math.min(term.rows || 24, Math.floor((y - rect.top) / rowHeight()) + 1));
     } catch { /* layout mid-teardown */ }
     let payload = '';
     for (let i = 0; i < steps; i++) payload += `\x1b[<${btn};${col};${row}M`;
     sendData(payload);
   };
   el.addEventListener('wheel', onWheel, { passive: false });
+
+  // TOUCH SCROLL (a phone has no wheel). A one-finger vertical SWIPE scrolls: through the DOM
+  // scrollback while there is history to move through, otherwise as SGR wheel steps to the PTY —
+  // which is what scrolls a tmux/claude session (tmux mouse mode → copy-mode), exactly as the
+  // wheel does on a desktop. Without this a phone's full-screen terminal could not scroll at all:
+  // tmux runs on the alt screen, so the DOM has no history to pan and nothing reached tmux.
+  // A finger that HOLDS still first (a long-press) is a text SELECTION and is left to the
+  // browser, so long-press → select → copy keeps working. The host is touch-action:none (CSS)
+  // so the browser never starts a native pan we could not cancel half-way through.
+  const LONG_PRESS_MS = 350;
+  const SWIPE_SLOP = 8;
+  let tg = null;   // the gesture: { x0, y0, t0, lastY, acc, mode: null | 'scroll' | 'select' }
+  const onTouchStart = (e) => {
+    tg = e.touches.length === 1
+      ? { x0: e.touches[0].clientX, y0: e.touches[0].clientY, t0: Date.now(), lastY: e.touches[0].clientY, acc: 0, mode: null }
+      : null;   // two fingers: not ours (pinch-zoom is off on this host anyway)
+  };
+  const onTouchMove = (e) => {
+    if (!tg || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (!tg.mode) {
+      const dx = t.clientX - tg.x0, dy = t.clientY - tg.y0;
+      if (Math.abs(dy) < SWIPE_SLOP || Math.abs(dy) < Math.abs(dx)) {
+        if (Date.now() - tg.t0 > LONG_PRESS_MS) tg.mode = 'select';
+        return;
+      }
+      tg.mode = Date.now() - tg.t0 > LONG_PRESS_MS ? 'select' : 'scroll';
+      tg.lastY = t.clientY;
+      if (tg.mode !== 'scroll') return;
+    }
+    if (tg.mode !== 'scroll') return;
+    if (e.cancelable) e.preventDefault();
+    const dy = t.clientY - tg.lastY;   // finger DOWN (dy > 0) = pull the content down = scroll UP
+    tg.lastY = t.clientY;
+    const alt = !!term.bridge?.usingAltScreen?.();
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (!alt && maxScroll > 2) {
+      const before = el.scrollTop;
+      el.scrollTop = Math.max(0, Math.min(maxScroll, before - dy));
+      if (el.scrollTop !== before) return;   // the DOM history moved — that was the scroll
+    }
+    // No DOM room in that direction: hand whole rows of travel to the PTY as wheel steps.
+    tg.acc += dy;
+    const rh = rowHeight();
+    const steps = Math.trunc(Math.abs(tg.acc) / rh);
+    if (steps > 0) {
+      wheelToPty(Math.min(12, steps), tg.acc > 0, t.clientX, t.clientY);
+      tg.acc -= Math.sign(tg.acc) * steps * rh;
+    }
+  };
+  const onTouchEnd = () => { tg = null; };
+  el.addEventListener('touchstart', onTouchStart, { passive: true });
+  el.addEventListener('touchmove', onTouchMove, { passive: false });
+  el.addEventListener('touchend', onTouchEnd, { passive: true });
+  el.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
   const handle = {
     engine: 'wterm',
@@ -371,6 +431,10 @@ async function mountWterm(el, opts) {
       document.removeEventListener('selectionchange', onSelChange);
       el.removeEventListener('click', onPathClick);
       el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
       selCb = null;
       pathActivate = null;
       try { term.destroy(); } catch { /* */ }

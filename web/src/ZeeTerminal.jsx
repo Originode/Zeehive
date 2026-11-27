@@ -6,7 +6,7 @@ import MessageComposer from './MessageComposer.jsx';
 import { baseUrl } from './api.js';
 import { mountTerm } from './termHost.js';
 import { restartXellCage } from './cage.js';
-import { getTermEngine, getTermTheme, setTermTheme } from './termPref.js';
+import { getTermEngine, getTermTheme, setTermTheme, isMobileTerm } from './termPref.js';
 import { readSharedClip, onSharedClip } from './sharedClip.js';
 
 // A path-ish token a zee tends to "present" in the terminal: web/src/App.jsx, ./server/x.js,
@@ -418,10 +418,18 @@ export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, sta
     <div className="zeeterm-foot">
       {/* Copy is non-obvious: tmux mouse mode owns a plain drag, so a browser selection needs Shift.
           Surface it so nobody has to guess (reported: "I can't copy text"). */}
-      <span className="pc kbd-hint" title="A plain drag goes to the app; Shift+drag makes a selection, captured into the 📋 clipboard tray">
-        <b>Shift+drag</b> → 📋 clipboard · click a <b>path</b> to open it · <b>✱ ⚒</b> filter the live feed
-        {' · '}<b>💬 talk</b> to it (works mid-turn)
-      </span>
+      {isMobileTerm() ? (
+        // A phone has no Shift and no wheel: wterm's DOM text answers the phone's own long-press
+        // selection, and termHost turns a swipe into scrolling (DOM history, else tmux).
+        <span className="pc kbd-hint" data-testid="term-mobile-hint">
+          <b>swipe</b> to scroll · <b>long-press</b> to select &amp; copy · <b>📋</b> to paste
+        </span>
+      ) : (
+        <span className="pc kbd-hint" title="A plain drag goes to the app; Shift+drag makes a selection, captured into the 📋 clipboard tray">
+          <b>Shift+drag</b> → 📋 clipboard · click a <b>path</b> to open it · <b>✱ ⚒</b> filter the live feed
+          {' · '}<b>💬 talk</b> to it (works mid-turn)
+        </span>
+      )}
       <input className="mono" readOnly value={sshCmd || ''} onFocus={(e) => e.target.select()} />
       <button type="button" onClick={copy}>{copied ? '✓ copied' : '⧉ copy'}</button>
     </div>

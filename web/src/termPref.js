@@ -2,7 +2,10 @@
 // queenzee firehose). Stored in localStorage so they survive refresh and never need a
 // server round-trip.
 //
-//   termEngine  — xterm (default) | wterm. Opt-in via Console settings ⚙.
+//   termEngine  — xterm (default) | wterm. Opt-in via Console settings ⚙. On a PHONE (the /m
+//                 mobile view, or any touch-first device) the engine is ALWAYS wterm: xterm paints
+//                 to a canvas, so a phone's long-press → select → copy has nothing to grab; wterm
+//                 paints real DOM text, which the phone's own selection handles copy and paste.
 //   termTheme   — dark (default) | light. Toggled on the open terminal next to the
 //                 engine pill; also applied at the next open.
 
@@ -17,7 +20,18 @@ export const DEFAULT_TERM_THEME = 'dark';
 const engineListeners = new Set();
 const themeListeners = new Set();
 
+// A phone: the /m mobile view, or a device whose PRIMARY pointer is a finger (coarse) and that
+// has no fine pointer at all (a touch laptop with a mouse/trackpad keeps the console's choice).
+export function isMobileTerm() {
+  try {
+    if (/^\/m(?:\/|$)/.test(window.location.pathname)) return true;
+    const mm = (q) => !!window.matchMedia?.(q)?.matches;
+    return mm('(pointer: coarse)') && !mm('(any-pointer: fine)');
+  } catch { return false; }   // no window (node test) → not a phone
+}
+
 export function getTermEngine() {
+  if (isMobileTerm()) return 'wterm';
   try {
     const v = localStorage.getItem(ENGINE_KEY);
     if (v && TERM_ENGINES.includes(v)) return v;
