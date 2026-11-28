@@ -154,6 +154,9 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
           scrollback: 5000,
           onData: (d) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'i', d })); },
           onResize: () => sendResize(),
+          // A Shift+drag under tmux is a tmux selection (it scrolls past the screen edge); tmux
+          // hands the copied text back as OSC 52 and it lands in the 📋 tray like any selection.
+          onClipboard: (t) => capture(t),
         });
       } catch (err) {
         console.error('terminal engine failed to mount', err);
@@ -171,7 +174,9 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
       // CLIPBOARD. xterm paints to a canvas so a highlight is the engine's own selection (browser
       // copy has nothing to grab). wterm paints to the DOM so native selection works — but we still
       // mirror into the in-app tray, because the OS clipboard is unreachable on a remote http origin.
-      // Shift+drag under tmux mouse mode for both engines.
+      // Shift+drag under tmux mouse mode for both engines: termHost forwards it to tmux as a
+      // copy-mode drag, so holding the pointer at the top/bottom edge (or turning the wheel)
+      // scrolls the history and the selection grows with it — text longer than the screen.
       unsubSel = term.onSelectionChange((s) => capture(s));
       // xterm-only COPY shortcut (Ctrl+Shift+C / Cmd+C). PASTE is owned by termHost
       // (attachOwnedPaste — capture phase, once); do not add a KeyV/clipboard path here.
@@ -425,8 +430,8 @@ export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, sta
           <b>swipe</b> to scroll · <b>long-press</b> to select &amp; copy · <b>📋</b> to paste
         </span>
       ) : (
-        <span className="pc kbd-hint" title="A plain drag goes to the app; Shift+drag makes a selection, captured into the 📋 clipboard tray">
-          <b>Shift+drag</b> → 📋 clipboard · click a <b>path</b> to open it · <b>✱ ⚒</b> filter the live feed
+        <span className="pc kbd-hint" title="Shift+drag selects, captured into the 📋 clipboard tray — hold the pointer at the top/bottom edge, or turn the wheel, to scroll and keep selecting">
+          <b>Shift+drag</b> → 📋 clipboard (drag to the edge or wheel to scroll) · click a <b>path</b> to open it · <b>✱ ⚒</b> filter the live feed
           {' · '}<b>💬 talk</b> to it (works mid-turn)
         </span>
       )}
@@ -470,8 +475,8 @@ export function ContainerTerminal({ c, onClose }) {
     <div className="zeeterm-foot">
       {/* Same non-obvious-copy hint as the zee terminal: tmux/readline owns a plain drag, so a
           browser selection needs Shift — and it is captured into the 📋 clipboard tray. */}
-      <span className="pc kbd-hint" title="A plain drag goes to the app; Shift+drag makes a selection, captured into the 📋 clipboard tray">
-        <b>Shift+drag</b> → 📋 clipboard · click a <b>path</b> to open it in the explorer
+      <span className="pc kbd-hint" title="Shift+drag selects, captured into the 📋 clipboard tray — hold the pointer at the top/bottom edge, or turn the wheel, to scroll and keep selecting">
+        <b>Shift+drag</b> → 📋 clipboard (drag to the edge or wheel to scroll) · click a <b>path</b> to open it in the explorer
       </span>
       <input className="mono" readOnly value={dockerCmd || ''} onFocus={(e) => e.target.select()} />
       <button type="button" onClick={copy} title="Copy the docker exec command to reach this shell from your own machine">

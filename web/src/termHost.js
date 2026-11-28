@@ -14,6 +14,7 @@ import '@xterm/xterm/css/xterm.css';
 
 import { getTermEngine, getTermTheme, TERM_THEME_PALETTES } from './termPref.js';
 import { attachOwnedPaste } from './termPaste.js';
+import { attachShiftDragToPty, createTermStreamWatch } from './termDragSelect.js';
 
 // Resolve a named theme (dark|light) or a raw xterm-style theme object into the
 // palette shape both engines understand. Named themes carry a full ANSI 0–15 so
@@ -103,6 +104,7 @@ export const PATH_RE = /(?:\.{0,2}\/)?(?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+(?::\
  * @param {boolean} [opts.disableStdin]    firehose: no keyboard input
  * @param {(d:string)=>void} [opts.onData]
  * @param {(cols:number,rows:number)=>void} [opts.onResize]
+ * @param {(text:string)=>void} [opts.onClipboard]  text the app copied (OSC 52 — tmux copy-mode)
  * @returns {Promise<TermHandle>}
  */
 export async function mountTerm(el, opts = {}) {
@@ -142,13 +144,28 @@ function mountXterm(el, opts) {
     disableStdin: !!opts.disableStdin,
     bracketed: () => !!term.modes?.bracketedPasteMode,
   });
+  // Shift+drag past the screen edge scrolls tmux and selects there (see termDragSelect.js);
+  // the copied text comes back as OSC 52, which the watcher reads off the stream.
+  const watch = createTermStreamWatch({ onClipboard: opts.onClipboard });
+  const detachDrag = attachShiftDragToPty(el, {
+    sendData: opts.disableStdin ? null : opts.onData,
+    mouseOn: () => (term.modes?.mouseTrackingMode || 'none') !== 'none',
+    grid: () => ({ cols: term.cols, rows: term.rows }),
+    cellAt: (x, y) => {
+      const r = (el.querySelector('.xterm-screen') || el).getBoundingClientRect();
+      return {
+        col: (x - r.left) / (r.width / (term.cols || 80)) + 1,
+        row: (y - r.top) / (r.height / (term.rows || 24)) + 1,
+      };
+    },
+  });
 
   const handle = {
     engine: 'xterm',
     get cols() { return term.cols; },
     get rows() { return term.rows; },
     get theme() { return palette.name; },
-    write(data) { term.write(typeof data === 'string' ? data : data); },
+    write(data) { watch.feed(data); term.write(data); },
     writeln(s) { term.writeln(s); },
     focus() { term.focus(); },
     fit() { try { fit.fit(); } catch { /* holder not laid out / mid-teardown */ } },
@@ -196,6 +213,7 @@ function mountXterm(el, opts) {
     },
     dispose() {
       try { detachPaste?.(); } catch { /* */ }
+      try { detachDrag?.(); } catch { /* */ }
       try { dataDisp?.dispose(); } catch { /* */ }
       try { resizeDisp?.dispose(); } catch { /* */ }
       try { term.dispose(); } catch { /* */ }
@@ -307,21 +325,35 @@ async function mountWterm(el, opts) {
   // SGR extended wheel events (64 = up, 65 = down) at the grid cell under (x, y). The row is
   // viewport-relative (not scrollTop) — the mouse protocol is about the grid.
   const rowHeight = () => parseFloat(getComputedStyle(el).getPropertyValue('--term-row-height')) || 17;
+  // Grid cell under (x, y), 1-based and unclamped.
+  const cellAt = (x, y) => {
+    const rect = el.getBoundingClientRect();
+    return { col: (x - rect.left) / (measureCh(el) || 8) + 1, row: (y - rect.top) / rowHeight() + 1 };
+  };
   const wheelToPty = (steps, up, x, y) => {
     if (!sendData || steps < 1) return;
     const btn = up ? 64 : 65;
     let col = 1, row = 1;
     try {
-      const ch = measureCh(el) || 8;
-      const rect = el.getBoundingClientRect();
-      col = Math.max(1, Math.min(term.cols || 80, Math.floor((x - rect.left) / ch) + 1));
-      row = Math.max(1, Math.min(term.rows || 24, Math.floor((y - rect.top) / rowHeight()) + 1));
+      const c = cellAt(x, y);
+      col = Math.max(1, Math.min(term.cols || 80, Math.floor(c.col)));
+      row = Math.max(1, Math.min(term.rows || 24, Math.floor(c.row)));
     } catch { /* layout mid-teardown */ }
     let payload = '';
     for (let i = 0; i < steps; i++) payload += `\x1b[<${btn};${col};${row}M`;
     sendData(payload);
   };
   el.addEventListener('wheel', onWheel, { passive: false });
+
+  // Shift+drag past the screen edge scrolls tmux and selects there (see termDragSelect.js).
+  // wterm exposes no mouse-tracking mode, so the stream watcher tracks the DEC modes too.
+  const watch = createTermStreamWatch({ onClipboard: opts.onClipboard });
+  const detachDrag = attachShiftDragToPty(el, {
+    sendData,
+    mouseOn: watch.mouseOn,
+    grid: () => ({ cols: term.cols, rows: term.rows }),
+    cellAt,
+  });
 
   // TOUCH SCROLL (a phone has no wheel). A one-finger vertical SWIPE scrolls: through the DOM
   // scrollback while there is history to move through, otherwise as SGR wheel steps to the PTY —
@@ -383,7 +415,7 @@ async function mountWterm(el, opts) {
     get cols() { return term.cols; },
     get rows() { return term.rows; },
     get theme() { return palette.name; },
-    write(data) { term.write(data); },
+    write(data) { watch.feed(data); term.write(data); },
     writeln(s) { term.write(String(s) + '\r\n'); },
     focus() { term.focus(); },
     // autoResize already observes the holder; fit() is a no-op nudge for callers
@@ -428,6 +460,7 @@ async function mountWterm(el, opts) {
     },
     dispose() {
       try { detachPaste?.(); } catch { /* */ }
+      try { detachDrag?.(); } catch { /* */ }
       document.removeEventListener('selectionchange', onSelChange);
       el.removeEventListener('click', onPathClick);
       el.removeEventListener('wheel', onWheel);
