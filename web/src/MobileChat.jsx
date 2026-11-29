@@ -9,6 +9,7 @@ import { hiveColor, hiveStatusLabel } from './hive/status.js';
 import { xellContextMenuItems } from './hive/HiveCanvas.jsx';
 import ZeeTerminal from './ZeeTerminal.jsx';
 import { findProject, formatPath, legacyProjectParam, parsePath } from './route.js';
+import { projectTreeRows, projectTreeLabel } from './projectTree.js';
 import { searchTokens } from './hive/search.js';
 import {
   MOB_FILTERS, MOB_SORTS, isFilterKey, isSortKey, visibleXells, filterCounts, chatItemMatches, fmtAgo,
@@ -406,7 +407,11 @@ function MobileList() {
                   <select className="mob-proj" value={projectId || ''}
                           onChange={(e) => selectProject(e.target.value)}
                           aria-label="project">
-                    {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    {/* a sub-project is listed UNDER its parent (migration 263) — the same
+                        indented label the console's project switcher draws */}
+                    {projectTreeRows(projects).map((row) => (
+                      <option key={row.project.id} value={row.project.id}>{projectTreeLabel(row)}</option>
+                    ))}
                   </select>
                 ) : project ? (
                   <div className="mob-proj-static">{project.name}</div>

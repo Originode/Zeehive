@@ -170,6 +170,14 @@ function CreateForm({ onCreated, nested = null }) {
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true); setErr(null); setProg(null);
+    // A sub-project is created FROM a project (the honeycomb's "+ project" inside a project, or
+    // the ＋ on a project row in the switcher). Without that parent the row could not be persisted
+    // as a child (263), so refuse here rather than silently onboard a top-level project.
+    if (nested && !nested.parent_project_id) {
+      setBusy(false);
+      setErr('This onboarding is missing the parent project — close it and start again from the parent project.');
+      return;
+    }
     // A NESTED project's folder must sit INSIDE the parent's repo tree — the browse picker already
     // confines to it, but the path field is free text, so say the same thing here: a path that
     // escapes the parent is refused with a sentence, not sent to the server to discover.
@@ -191,9 +199,10 @@ function CreateForm({ onCreated, nested = null }) {
         name: f.name.trim(), main_branch: f.main_branch.trim() || 'main',
         docker_ctx_dev: f.docker_ctx_dev.trim() || null, dev_host_ip: f.dev_host_ip.trim() || null,
         docker_ctx_prod: f.docker_ctx_prod.trim() || null, prod_host_ip: f.prod_host_ip.trim() || null,
-        // a NESTED project carries HOW its repo joins the parent's git; a top-level project leaves
-        // it null (the server's createProject defaults the empty string to null).
-        ...(nested ? { git_behavior: gitBehavior } : {}),
+        // a NESTED project carries WHICH project is its parent and HOW its repo joins that
+        // parent's git (migration 263); a top-level project carries neither (the server refuses
+        // the half-pair — git_behavior without a parent).
+        ...(nested ? { git_behavior: gitBehavior, parent_project_id: nested.parent_project_id || null } : {}),
       };
       const p = source === 'clone'
         ? await cloneProject({ ...common, remote_url: c.remote_url.trim(), dest: c.dest.trim() || null, token: c.token.trim() || null })
@@ -296,11 +305,13 @@ function CreateForm({ onCreated, nested = null }) {
           long after this dialog is gone. */}
       {nested && (
         <div className="setup-sec nested-proj" data-testid="nested-project">
-          <h3>Nested project <span className="pc">inside {nested.parent_name || 'this project'}</span></h3>
+          <h3>Sub-project <span className="pc">inside {nested.parent_name || 'this project'}</span></h3>
           <p className="pc">
             This project will live INSIDE the parent's repo tree — a sub-project of a monorepo.
             Its folder is confined to{' '}
-            <span className="mono">{nested.parent_repo_root || 'the parent repo'}</span>.
+            <span className="mono">{nested.parent_repo_root || 'the parent repo'}</span>, and the
+            parent link is persisted on the project row (<span className="mono">parent_project_id</span>),
+            so the console keeps showing it under its parent after this dialog is gone.
           </p>
           <label className="nested-git-label">How does the new repo join the parent's git?</label>
           <div className="nested-git-opts">
@@ -314,7 +325,8 @@ function CreateForm({ onCreated, nested = null }) {
               </label>
             ))}
           </div>
-          <p className="pc">persisted as <span className="mono">git_behavior = {gitBehaviorLabel(gitBehavior)}</span> on the project row</p>
+          <p className="pc">persisted as <span className="mono">parent_project_id = {nested.parent_project_id}</span>{' '}
+            and <span className="mono">git_behavior = {gitBehaviorLabel(gitBehavior)}</span> on the project row</p>
         </div>
       )}
       <h3>Deployment</h3>

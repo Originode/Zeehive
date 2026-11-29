@@ -55,6 +55,8 @@ body { margin: 0; background: var(--bg); color: var(--text); }
   color: var(--text); text-align: left; padding: 7px 8px; cursor: pointer; border-radius: 7px; min-width: 0; }
 .projpop-pick:hover { background: var(--panel2); }
 .projpop-pick .dot { color: var(--accent); font-size: 10px; }
+/* a sub-project row: ↳ before the name, indented under its parent (migration 263) */
+.projpop-pick .projpop-branch { color: var(--muted); font-size: 11px; margin-left: -2px; }
 .projpop-pick .pn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .projpop-pick .pc { color: var(--muted); font-size: 11px; }
 /* "something is waiting on you in a project you are not looking at" — this page is per-project, so

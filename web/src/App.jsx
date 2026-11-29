@@ -1428,7 +1428,8 @@ export default function App() {
         if (hiveMode === 'nodes') {
           const parent = rootWorkItem;   // the current project's root work_item (title = project name)
           setNestedProject({
-            parent_id: parent?.id || null,
+            parent_id: parent?.id || null,              // the work_node this was opened from (display)
+            parent_project_id: project?.id || null,     // the PERSISTED parent link (migration 263)
             parent_name: parent?.title || project?.name || '',
             parent_repo_root: project?.repo_root || '',
           });
