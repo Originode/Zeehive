@@ -44,6 +44,28 @@ export function workItemDoneQuestion(item, slug = 'this xell') {
     + 'another zee onto it from its node.';
 }
 
+// The work item a XELL carries, from the cell (x.work_item) or the plan's flat list. An OPEN item
+// wins; failing that, the most recently created closed one — a zee often closes its own card
+// (`zee item --status done`) before a human marks the xell done, and the honeycomb only attaches
+// OPEN items to a cell, so without this fallback mark-done had no item at all and said nothing.
+export function xellWorkItem(x, items = []) {
+  if (!x) return null;
+  if (x.work_item) return x.work_item;
+  const mine = (items || []).filter((i) => i.xell_id === x.id && WORK_KINDS.includes(i.kind));
+  return mine.find((i) => !isTerminalWork(i.status))
+    || mine.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0] || null;
+}
+
+// The line the TEARDOWN confirm (and the typed "done" box) carries about the work item, so the
+// human sees, at the moment they confirm, what happens to it: closed with the xell, left open, or
+// already closed. Empty when the xell carries no task/activity.
+export function workItemTeardownLine(item, closeIt = false) {
+  if (!item || !WORK_KINDS.includes(item.kind)) return '';
+  const name = `${item.kind} “${item.title || '(untitled)'}”`;
+  if (isTerminalWork(item.status)) return `\n\nIts ${name} is already ${item.status}.`;
+  return closeIt ? `\n\nIts ${name} will be marked DONE.` : `\n\nIts ${name} stays OPEN (${item.status}).`;
+}
+
 // The node's verbs for the honeycomb's level bar. `liveXell` = the item's assigned xell if it is
 // still live (a retired one is history, not an assignee); `openChildren` = its open sub-items.
 // Each verb: { kind, label, title, tone }.
@@ -61,6 +83,13 @@ export function workNodeActions(item, { liveXell = null } = {}) {
   if (legal('cancelled')) out.push({ kind: 'cancel', label: '✕ cancel', tone: 'danger',
     title: `Cancel this ${item.kind} — abandon it without completing it` });
   return out;
+}
+
+// A vacant task/activity HEXAGON's right-click menu: drill into it, then the node's own verbs.
+export function workNodeMenuItems(item, opts = {}) {
+  const acts = workNodeActions(item, opts);
+  if (!acts.length) return [];
+  return [{ kind: 'open', label: `⬡ open ${item.kind}`, tone: '', title: `Open this ${item.kind}'s level` }, ...acts];
 }
 
 // The confirmation text for a node verb, or null when the verb needs none (deploy confirms itself).

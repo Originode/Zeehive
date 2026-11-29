@@ -5,7 +5,7 @@ import { isManagerXell, isRouterXell, crewLinks, relatedTo, focusIdOf, hexDim, r
 import { providerArtOf } from '../providerArt.js';
 import { harnessGear, drawGearLayer } from '../harnessGear.js';
 import { PLUS_MENU_OPTIONS, WORK_NODE_OPTIONS } from './plusMenu.js';
-import { shouldAskWorkItemDone } from './workNode.js';
+import { shouldAskWorkItemDone, workNodeMenuItems } from './workNode.js';
 
 // ── palette ───────────────────────────────────────────────────────────────────
 const COL = {
@@ -697,7 +697,11 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
                                     // dispatch composer, the manager variant, the work tracker, or a
                                     // new work node). kind ∈ 'prompt'|'manager'|'ticket'|'project'
                                     // |'activity'|'task'.
-                                    onPlusAction }) {
+                                    onPlusAction,
+                                    // ── a task/activity hexagon's right-click menu ───────────────
+                                    // onNodeAction(verb, item) — verb ∈ 'open'|'deploy'|'done'|'cancel'
+                                    // (hive/workNode.js#workNodeMenuItems); App owns every confirm.
+                                    onNodeAction }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const geomRef = useRef({ hexes: [], harnesses: [], flower: null, buttons: null, containers: null, plus: null });
@@ -719,6 +723,8 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
   const [ctxXell, setCtxXell] = useState(null);
   // ── the QUEENZEE node's right-click menu (DOM, like the xell one): {x,y} at the cursor ──
   const [ctxQueenzee, setCtxQueenzee] = useState(null);
+  // A vacant TASK/ACTIVITY hexagon's right-click menu ({ x, y, id }) — the node's own verbs.
+  const [ctxNode, setCtxNode] = useState(null);
   // ── the '+ hexagon' create menu (DOM, like the context menus): null closed | {x,y} open. The
   //    menu has a MAIN level (prompt/manager/ticket/work_node) and, under work_node, a SUB level
   //    (project/activity/task) — both are clickable DOM, never canvas-painted buttons. ──
@@ -1356,6 +1362,7 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     // opened it; the browser fires contextmenu after pointerdown, so closing here would race it).
     // The + menu closes the same way; a click on the + hexagon itself reopens it in onPointerUp.
     if (ctxXell && e.button === 0) setCtxXell(null);
+    if (ctxNode && e.button === 0) setCtxNode(null);
     if (ctxQueenzee && e.button === 0) setCtxQueenzee(null);
     if (plusMenu && e.button === 0) setPlusMenu(null);
     const [mx, my] = relPos(e);
@@ -1501,7 +1508,7 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
   // Open the + hexagon's create menu at the cursor, closing any other menu (one menu at a time —
   // the same rule the xell/queenzee context menus follow). The menu starts at its MAIN level.
   const openPlusMenu = (e) => {
-    setCtxXell(null); setCtxQueenzee(null);
+    setCtxXell(null); setCtxQueenzee(null); setCtxNode(null);
     setPlusSub(false);
     setPlusMenu({ x: e.clientX, y: e.clientY });
   };
@@ -1660,15 +1667,24 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       }
     }
     const hx = hitHex(wx, wy);
-    if (hx && !xellOf(hx.id)?.hex_kind) {   // a work-node/project cell has no xell verbs to offer
+    const cell = hx ? xellOf(hx.id) : null;
+    if (hx && !cell?.hex_kind) {   // a work-node/project cell has no xell verbs to offer
       e.preventDefault(); e.stopPropagation();
+      setCtxNode(null);
       setCtxXell({ x: e.clientX, y: e.clientY, id: hx.id });
+      return;
+    }
+    // a vacant TASK/ACTIVITY seat → its own menu (open · assign zee · mark done · cancel)
+    if (cell?.hex_kind === 'worknode' && workNodeMenuItems(cell.work_item).length) {
+      e.preventDefault(); e.stopPropagation();
+      setCtxXell(null);
+      setCtxNode({ x: e.clientX, y: e.clientY, id: hx.id });
       return;
     }
     // right-click on the QUEENZEE node (or its logs button) → the queenzee context menu
     if (hitQueenzee(wx, wy) || hitQueenzeeLogs(wx, wy)) {
       e.preventDefault(); e.stopPropagation();
-      setCtxXell(null);
+      setCtxXell(null); setCtxNode(null);
       setCtxQueenzee({ x: e.clientX, y: e.clientY });
       return;
     }
@@ -1693,13 +1709,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       if (e.key === 'Escape') {
         if (plusMenu) { setPlusMenu(null); setPlusSub(false); return; }   // dismiss the menu first
         if (ctxXell) { setCtxXell(null); return; }   // dismiss the menu first — never reset the view for it
+        if (ctxNode) { setCtxNode(null); return; }
         if (expandedId) setExpandedId(null);
         else { viewRef.current = { x: 0, y: 0, k: 1 }; draw(); }   // Esc with nothing open: reset view
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expandedId, draw, ctxXell, plusMenu]);
+  }, [expandedId, draw, ctxXell, ctxNode, plusMenu]);
 
   // Close the xell context menu on any outside interaction — the same close-on-anything the container
   // context menu uses (App.jsx): click, another contextmenu, scroll, Escape. Attached only while the
@@ -1719,6 +1736,23 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       window.removeEventListener('keydown', onKey);
     };
   }, [ctxXell]);
+
+  // Same close-on-anything for a task/activity hexagon's menu.
+  useEffect(() => {
+    if (!ctxNode) return;
+    const close = () => setCtxNode(null);
+    const onKey = (e) => e.key === 'Escape' && close();
+    document.addEventListener('click', close);
+    document.addEventListener('contextmenu', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('contextmenu', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxNode]);
 
   // Same close-on-anything for the QUEENZEE node's menu.
   useEffect(() => {
@@ -1799,6 +1833,29 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
             {items.map((it) => (
               <button key={it.kind} role="menuitem" className={it.tone === 'danger' ? 'ctxitem-danger' : ''}
                       onClick={() => { setCtxXell(null); onAction?.(it.kind, x, diff); }}>
+                {it.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+      {/* A TASK/ACTIVITY hexagon's right-click menu — the node's own verbs (the same list the level
+          bar draws for the node you stand in), dispatched to App's runNodeAction. */}
+      {ctxNode && (() => {
+        const cell = (xells || []).find((xx) => xx.id === ctxNode.id);
+        const item = cell?.work_item;
+        const items = workNodeMenuItems(item);
+        if (!items.length) return null;
+        return (
+          <div className="ctxmenu hive-node-ctx" style={{ left: ctxNode.x, top: ctxNode.y }} role="menu"
+               data-testid="hive-node-ctx"
+               onClick={(e) => e.stopPropagation()}
+               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+            <div className="ctxhead">{item.title} <span className="ctxsub">· {item.kind} · {item.status_label || item.status}</span></div>
+            {items.map((it) => (
+              <button key={it.kind} role="menuitem" title={it.title}
+                      className={it.tone === 'danger' ? 'ctxitem-danger' : ''}
+                      onClick={() => { setCtxNode(null); onNodeAction?.(it.kind, item); }}>
                 {it.label}
               </button>
             ))}

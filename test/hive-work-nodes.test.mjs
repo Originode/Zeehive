@@ -65,8 +65,8 @@ console.log('\nclicks on node cells route to the hierarchy, not the flower');
 ok(/onOpenProject\?\.\(x\.project\)/.test(hive), 'clicking a project hexagon opens the project level');
 ok(/onOpenNode\?\.\(x\.work_item/.test(hive), 'clicking a vacant work-node opens its children');
 ok(/nb\.kind === 'assign'\) onNodeAssign\?\./.test(hive), "the 'assign zee' chip dispatches onNodeAssign");
-ok(/hx && !xellOf\(hx\.id\)\?\.hex_kind/.test(hive),
-   'the right-click xell menu is NOT offered on a node/project cell (no xell verbs there)');
+ok(/const cell = hx \? xellOf\(hx\.id\) : null;\s*if \(hx && !cell\?\.hex_kind\)/.test(hive),
+   'the right-click xell menu is NOT offered on a node/project cell (no xell verbs there — a task/activity gets its own menu, work-node-actions.test.mjs)');
 
 // ── 3. the App levels: projects on load, node context, provisioned at root ────
 console.log('\nApp composes the level and carries the context');

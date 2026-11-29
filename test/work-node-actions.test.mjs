@@ -18,6 +18,7 @@ let fail = 0;
 const ok = (c, m) => { console.log(`  ${c ? '✓' : '✗ FAIL'} ${m}`); if (!c) fail++; };
 
 const na = await import('../web/src/hive/workNode.js');
+const hiveSrcEarly = () => readFileSync('web/src/hive/HiveCanvas.jsx', 'utf8');
 const task = { id: 'i1', kind: 'task', title: 'fix the thing', status: 'working', xell_id: 'x1' };
 const act = { ...task, id: 'i2', kind: 'activity' };
 
@@ -50,6 +51,31 @@ const c = na.workNodeConfirm('done', task, { liveXell: { slug: 'z1' }, openChild
 ok(/2 item/.test(c) && /z1/.test(c), 'marking done warns about open children and the still-running xell');
 ok(na.workNodeConfirm('deploy', task) === null, 'deploy confirms itself (assignNodeZee), no second confirm');
 
+// ── 2b. a xell whose card is already closed is still found and named ─────────
+console.log('\nthe xell\'s work item, open or closed');
+const x1 = { id: 'x1' };
+const closed = { ...task, id: 'c1', status: 'done', created_at: '2026-01-02' };
+const older = { ...task, id: 'c0', status: 'cancelled', created_at: '2026-01-01' };
+ok(na.xellWorkItem(x1, [older, closed])?.id === 'c1', 'a xell whose zee closed its own card still has that card (the newest)');
+ok(na.xellWorkItem(x1, [closed, { ...task, id: 'o1' }])?.id === 'o1', 'an OPEN card wins over a closed one');
+ok(na.xellWorkItem({ id: 'x1', work_item: task }, [])?.id === 'i1', 'the cell\'s own item is used when it has one');
+ok(na.xellWorkItem({ id: 'zz' }, [closed]) === null, 'another xell\'s card is not picked up');
+ok(/already done/.test(na.workItemTeardownLine(closed)), 'the teardown confirm says a closed card is already done');
+ok(/will be marked DONE/.test(na.workItemTeardownLine(task, true)) && /stays OPEN/.test(na.workItemTeardownLine(task, false)),
+   'and says whether an open one will be closed or stays open');
+ok(na.workItemTeardownLine(null) === '', 'a xell with no card adds nothing');
+
+// ── 2c. a vacant task/activity hexagon's right-click menu ─────────────────────
+console.log('\na task/activity hexagon has a context menu');
+ok(kinds(na.workNodeMenuItems(task)) === 'open,deploy,done,cancel', `a vacant task: ${kinds(na.workNodeMenuItems(task))}`);
+ok(na.workNodeMenuItems({ ...task, status: 'done' }).length === 0, 'a finished node has no menu (it is not drawn anyway)');
+ok(/hex_kind === 'worknode' && workNodeMenuItems\(cell\.work_item\)/.test(hiveSrcEarly()), 'right-click on a vacant seat opens it');
+ok(/data-testid="hive-node-ctx"/.test(hiveSrcEarly()) && /onNodeAction\?\.\(it\.kind, item\)/.test(hiveSrcEarly()),
+   'the menu dispatches through onNodeAction');
+ok(/onNodeAction=\{\(verb, item\) => \(verb === 'open' \? openNodeLevel\(item\) : runNodeAction\(verb, item\)\)\}/
+   .test(readFileSync('web/src/App.jsx', 'utf8')), 'App routes open → drill in, the rest → runNodeAction (its confirms)');
+ok(/\[expandedId, draw, ctxXell, ctxNode, plusMenu\]/.test(hiveSrcEarly()), 'Escape closes it');
+
 // ── 3. the xell context menu carries the work item row ──────────────────────
 console.log('\nthe xell context menu offers its work item\'s done');
 const hiveSrc = readFileSync('web/src/hive/HiveCanvas.jsx', 'utf8');
@@ -75,9 +101,14 @@ const askAt = fn.indexOf('shouldAskWorkItemDone(workItem)');
 const typedAt = fn.indexOf("!== 'done') {");
 const tearAt = fn.indexOf('await markDone(x.task_id');
 const patchAt = fn.indexOf("patchWorkItem(workItem.id, { status: 'done'");
-ok(askAt > 0 && typedAt > 0 && askAt > typedAt, 'the question comes AFTER the teardown confirmations');
-ok(tearAt > askAt && patchAt > tearAt, 'and the task is closed only AFTER the teardown call returned');
-ok(/markXellDone\(x, diff, refresh, \{[^}]*workItem \}\)/.test(app), 'the flower\'s done passes the xell\'s work item');
+const firstConfirmAt = fn.indexOf('const ok = await showConfirm(');
+ok(askAt > 0 && firstConfirmAt > 0 && askAt < firstConfirmAt && askAt < typedAt,
+   'the task question comes FIRST — before the teardown confirm and the "type: done" box (it was missed behind them)');
+ok(/taskLine/.test(fn.slice(firstConfirmAt, typedAt)) && /taskLine/.test(fn.slice(typedAt - 400, typedAt + 200)),
+   'and both teardown confirmations repeat what happens to the task');
+ok(tearAt > askAt && patchAt > tearAt, 'the task is closed only AFTER the teardown call returned');
+ok(/markXellDone\(x, diff, refresh, \{[^}]*workItem \}\)/.test(app) && /const workItem = xellWorkItem\(x, workItems\)/.test(app),
+   'the flower/context-menu done passes the xell\'s work item — resolved from the WHOLE plan, closed ones included');
 ok(/kind === 'workDone'/.test(app), 'the context menu\'s workDone is handled');
 ok(/workNodeActions\(ctxItem, \{ liveXell \}\)/.test(app) && /data-testid="hive-node-actions"/.test(app),
    'the level bar renders the current node\'s verbs');
