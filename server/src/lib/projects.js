@@ -79,15 +79,16 @@ async function parentChainHas(db, startId, ancestorId) {
   return false;
 }
 // The 232 pairing, stated once: a child must say how its repo joins the parent's git; a top-level
-// project has no parent git and carries NULL. `who` names the project in the refusal.
-function assertParentPairing(parentId, gitBehavior, who = 'a sub-project') {
+// project has no parent git and carries NULL. The refusal says which half was missing — the caller
+// (create or update, on the RESULTING row) has already established the pair either way.
+function assertParentPairing(parentId, gitBehavior) {
   if (parentId && !gitBehavior) {
-    throw new Error(`${who} needs git_behavior (submodule, subtree or main_repo) — `
+    throw new Error('a sub-project needs git_behavior (submodule, subtree or main_repo) — '
       + 'how does its repo join the parent\'s git?');
   }
   if (!parentId && gitBehavior) {
-    throw new Error(`${who} has no parent project, so git_behavior must be left unset `
-      + '(it only describes how a sub-project joins a parent repo)');
+    throw new Error('git_behavior is only for a sub-project — this project has no parent project, '
+      + 'so git_behavior must be left unset');
   }
 }
 
@@ -1012,7 +1013,7 @@ export async function updateProject(id, body = {}) {
           throw new Error(`"${project.name}" is an ancestor of that parent — the link would make a loop`);
         }
       }
-      assertParentPairing(nextParent, nextGit, `"${project.name}"`);
+      assertParentPairing(nextParent, nextGit);
     }
 
     const sets = [], vals = [id];
