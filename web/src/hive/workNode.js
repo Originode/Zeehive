@@ -29,19 +29,56 @@ export const isTerminalWork = (status) => TERMINAL_WORK.includes(status);
 // and is never "completed" by one xell going away.
 const WORK_KINDS = ['task', 'activity'];
 
-// Should a xell's "Mark done" ask whether its work item is finished? Only for an OPEN task/activity.
-export function shouldAskWorkItemDone(item) {
+// Is this an OPEN task/activity (a card a verb can still close)?
+export function isOpenWorkItem(item) {
   return !!(item && item.id && WORK_KINDS.includes(item.kind) && !isTerminalWork(item.status));
 }
 
-// The question itself — plain words, with what each answer does.
+// Should a xell's "Mark done" ask whether its work item is finished? For EVERY task/activity it
+// carries — open or already closed. A zee MAY mark its own card done (`zee item --status done`),
+// and that is deliberately allowed: it is a HINT ("I think this is finished"). The HUMAN is always
+// the one who says whether it really is, so they are asked either way and the console never takes
+// the card's status as the answer.
+export function shouldAskWorkItemDone(item) {
+  return !!(item && item.id && WORK_KINDS.includes(item.kind));
+}
+
+// The question itself — plain words, with what each answer does to THIS card.
 export function workItemDoneQuestion(item, slug = 'this xell') {
   const kind = item?.kind || 'task';
-  return `“${slug}” is working on the ${kind} “${item?.title || '(untitled)'}” (currently ${item?.status || 'open'}).\n\n`
-    + `Is that ${kind} COMPLETED?\n\n`
-    + `• Yes — mark the ${kind} done on the board as well.\n`
-    + `• No — leave the ${kind} open (${item?.status || 'open'}); it stays on the board, and you can deploy `
-    + 'another zee onto it from its node.';
+  const st = item?.status || 'open';
+  const closed = isTerminalWork(st);
+  return `“${slug}” carries the ${kind} “${item?.title || '(untitled)'}”.\n`
+    + (st === 'done'
+      ? `Its zee marked it done — that is a hint; you decide.\n\n`
+      : `The card currently says ${st}.\n\n`)
+    + `Is that ${kind} actually COMPLETED?\n\n`
+    + (st === 'done'
+      ? `• Yes — it stays done.\n• No — it is REOPENED (back to queued), so a zee can be put on it again.\n`
+      : closed
+        ? `• Yes — it is marked done.\n• No — it is REOPENED (back to queued).\n`
+        : `• Yes — it is marked done on the board.\n• No — it stays open (${st}) as a seat for another zee.\n`)
+    + '\nCancel stops here — nothing is torn down and the card is not touched.';
+}
+
+// The two answers, for showChoice. Cancel/Escape is neither (null → stop the whole mark-done).
+export function workItemChoices(item) {
+  const kind = item?.kind || 'task';
+  return [
+    { value: 'done', label: `Yes — ${kind} is done` },
+    { value: 'open', label: `No — not done`, variant: 'secondary' },
+  ];
+}
+
+// The status the answer moves the card to, or null when it is already right. 'done' closes an
+// open card; 'open' REOPENS a closed one (terminal → queued is the only legal reopen). Where the
+// item carries the server's next_statuses, an illegal move is null (the server would refuse it).
+export function workItemStatusFor(item, answer) {
+  if (!item || !answer) return null;
+  const legal = (k) => !Array.isArray(item.next_statuses) || item.next_statuses.includes(k);
+  if (answer === 'done') return item.status !== 'done' && legal('done') ? 'done' : null;
+  if (answer === 'open') return isTerminalWork(item.status) && legal('queued') ? 'queued' : null;
+  return null;
 }
 
 // The work item a XELL carries, from the cell (x.work_item) or the plan's flat list. An OPEN item
@@ -57,13 +94,15 @@ export function xellWorkItem(x, items = []) {
 }
 
 // The line the TEARDOWN confirm (and the typed "done" box) carries about the work item, so the
-// human sees, at the moment they confirm, what happens to it: closed with the xell, left open, or
-// already closed. Empty when the xell carries no task/activity.
-export function workItemTeardownLine(item, closeIt = false) {
+// human sees, at the moment they confirm, what their answer will do to it. Empty when the xell
+// carries no task/activity.
+export function workItemTeardownLine(item, answer = null) {
   if (!item || !WORK_KINDS.includes(item.kind)) return '';
   const name = `${item.kind} “${item.title || '(untitled)'}”`;
-  if (isTerminalWork(item.status)) return `\n\nIts ${name} is already ${item.status}.`;
-  return closeIt ? `\n\nIts ${name} will be marked DONE.` : `\n\nIts ${name} stays OPEN (${item.status}).`;
+  const to = workItemStatusFor(item, answer);
+  if (to === 'done') return `\n\nIts ${name} will be marked DONE.`;
+  if (to === 'queued') return `\n\nIts ${name} will be REOPENED (queued).`;
+  return `\n\nIts ${name} stays ${item.status}.`;
 }
 
 // The node's verbs for the honeycomb's level bar. `liveXell` = the item's assigned xell if it is

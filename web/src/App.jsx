@@ -19,7 +19,7 @@ import SwapZee from './SwapZee.jsx';
 import XellEnvironment from './XellEnvironment.jsx';
 import Directives from './Directives.jsx';
 import XellObservability from './XellObservability.jsx';
-import { showAlert, showConfirm, showPrompt } from './Dialog.jsx';
+import { showAlert, showConfirm, showPrompt, showChoice } from './Dialog.jsx';
 import { restartXellCage } from './cage.js';
 import { showDiff } from './DiffViewer.jsx';
 import ProjectSetup from './ProjectSetup.jsx';
@@ -65,7 +65,7 @@ import MedicBay from './MedicBay.jsx';
 // the honeycomb's WORK-NODE hierarchy reads the same plan the board does
 import { listWorkItems, deployWorkItem, createWorkItem, patchWorkItem } from './work/workApi.js';
 import { FOCUS_XELL_EVENT } from './XellLink.jsx';
-import { shouldAskWorkItemDone, workItemDoneQuestion, workItemTeardownLine, xellWorkItem, workNodeActions, workNodeConfirm } from './hive/workNode.js';
+import { shouldAskWorkItemDone, workItemDoneQuestion, workItemChoices, workItemStatusFor, workItemTeardownLine, xellWorkItem, workNodeActions, workNodeConfirm } from './hive/workNode.js';
 import DeliveryTelemetry from './DeliveryTelemetry.jsx';
 import Toasts from './Toasts.jsx';
 // THE URL IS THE WORK-NODE PATH — /<project>/<child>/<child>. See web/src/route.js for the scheme.
@@ -2206,7 +2206,7 @@ export default function App() {
       <NeedsYouBar xells={xells} links={crewOfFleet} landingByXell={landingByXell} prsFor={prsFor} onJump={setExpandedId}
                    prodBindByXell={prodBindByXell} seedByXell={seedByXell}
                    doneSuggestByXell={doneSuggestByXell}
-                   workItemForXell={(id) => openItems.find((i) => i.xell_id === id) || null}
+                   workItemForXell={(id) => xellWorkItem({ id }, workItems)}
                    blockers={projectBlockers} blockersProjectName={project?.name || ''}
                    medicEmergency={medicEmergency} medicDismissals={medicDismissals}
                    onDispatchMedic={handleDispatchMedic}
@@ -2463,18 +2463,20 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
   // a reason for more friction: marking done is the human's job (House rule 4), and a live zee
   // whose work is already on main loses nothing when it goes — you just restart it.
   const active = !!x.zee_id && (x.cli_active === true || ['spawning', 'online', 'working'].includes(x.zee_status));
-  // THE WORK ITEM IS A SEPARATE DECISION, AND IT IS ASKED FIRST. Tearing the xell down says nothing
-  // about whether the task/activity it carried is finished (worksync never closes a card by itself).
-  // It used to be asked LAST, behind the "type: done" box, where it read as if it was never asked.
-  // The answer is only APPLIED after the teardown succeeds (markDone and reapXell both THROW on a
-  // refusal, so a refused teardown never closes the card). "No", or dismissing, leaves it open — a
-  // vacant seat a zee can be deployed onto. An already-closed card is named, not silently skipped.
-  const closeItem = shouldAskWorkItemDone(workItem)
-    ? await showConfirm(workItemDoneQuestion(workItem, x.slug),
-        { title: `Is the ${workItem.kind} completed?`, okLabel: `Yes — mark ${workItem.kind} done`,
-          cancelLabel: 'No — leave it open' })
-    : false;
-  const taskLine = workItemTeardownLine(workItem, closeItem);
+  // THE WORK ITEM IS A SEPARATE DECISION, AND IT IS ASKED FIRST — ALWAYS. Tearing the xell down says
+  // nothing about whether the task/activity it carried is finished, and the card's own status is not
+  // an answer either (a zee may have closed it — that is its claim, not the human's decision). So
+  // the human answers Yes/No for every task/activity, open or closed; Cancel stops the whole
+  // mark-done with nothing touched. The answer is APPLIED only after the teardown succeeds
+  // (markDone and reapXell both THROW on a refusal): Yes closes an open card, No reopens a closed one.
+  let itemAnswer = null;
+  if (shouldAskWorkItemDone(workItem)) {
+    itemAnswer = await showChoice(workItemDoneQuestion(workItem, x.slug),
+      { title: `Is the ${workItem.kind} completed?`, choices: workItemChoices(workItem), cancelLabel: 'Cancel' });
+    if (!itemAnswer) return;   // neither answer — stop; nothing torn down, the card untouched
+  }
+  const itemTo = workItemStatusFor(workItem, itemAnswer);
+  const taskLine = workItemTeardownLine(workItem, itemAnswer);
   const ok = await showConfirm(
     `${x.task_id ? 'Mark done' : 'Decommission'} "${x.slug}"?` + taskLine +
     (active ? `\n\nIts zee is still ${x.zee_status}${x.cli_active ? ' (really active)' : ''} — this kills the agent mid-task.\n` : '') +
@@ -2506,11 +2508,11 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
   }
   try {
     const r = x.task_id ? await markDone(x.task_id, 'mark', active) : await reapXell(x.id, 'human-cleanup', active);
-    if (closeItem) {
-      try { await patchWorkItem(workItem.id, { status: 'done', actor: 'human@console' }); }
+    if (itemTo) {
+      try { await patchWorkItem(workItem.id, { status: itemTo, actor: 'human@console' }); }
       catch (e) {
-        showAlert(`"${x.slug}" was retired, but its ${workItem.kind} “${workItem.title}” could NOT be marked done:\n\n`
-          + `${e?.message || e}\n\nClose it from its node in the honeycomb, or on the board.`, { variant: 'error' });
+        showAlert(`"${x.slug}" was retired, but its ${workItem.kind} “${workItem.title}” could NOT be set to ${itemTo}:\n\n`
+          + `${e?.message || e}\n\nSet it from its node in the honeycomb, or on the board.`, { variant: 'error' });
       }
     }
     // The xell is retired either way, but don't let a half-teardown pass as clean: if the folder

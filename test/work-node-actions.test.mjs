@@ -26,14 +26,28 @@ const act = { ...task, id: 'i2', kind: 'activity' };
 console.log('\nmark-done asks about an OPEN task/activity only');
 ok(na.shouldAskWorkItemDone(task), 'an open task is asked about');
 ok(na.shouldAskWorkItemDone(act), 'an open activity is asked about');
-ok(!na.shouldAskWorkItemDone({ ...task, status: 'done' }), 'a done task is not asked about again');
-ok(!na.shouldAskWorkItemDone({ ...task, status: 'cancelled' }), 'nor a cancelled one');
+ok(na.shouldAskWorkItemDone({ ...task, status: 'done' }),
+   'a task its ZEE already marked done is STILL asked about — a zee\'s done is a hint, the human decides');
+ok(na.shouldAskWorkItemDone({ ...task, status: 'cancelled' }), 'so is a cancelled one');
 ok(!na.shouldAskWorkItemDone({ ...task, kind: 'project' }), 'the project root is never closed by one xell');
 ok(!na.shouldAskWorkItemDone(null), 'a xell with no work item is not asked anything');
 const q = na.workItemDoneQuestion(task, 'bold-atlas');
 ok(/bold-atlas/.test(q) && /fix the thing/.test(q) && /COMPLETED/.test(q),
    'the question names the xell, the task and asks if it is completed');
-ok(/Yes/.test(q) && /No/.test(q) && /leave/.test(q), 'and says what Yes and No each do');
+ok(/Yes/.test(q) && /No/.test(q) && /stays open/.test(q) && /Cancel stops here/.test(q),
+   'and says what Yes, No and Cancel each do');
+const qd = na.workItemDoneQuestion({ ...task, status: 'done' }, 'z');
+ok(/hint/.test(qd) && /REOPENED/.test(qd), 'for a zee-closed card it calls the done a hint, and No reopens it');
+console.log('\nthe answer decides the card');
+ok(na.workItemStatusFor(task, 'done') === 'done', 'Yes on an open task → done');
+ok(na.workItemStatusFor(task, 'open') === null, 'No on an open task → untouched');
+ok(na.workItemStatusFor({ ...task, status: 'done' }, 'done') === null, 'Yes on a zee-closed task → stays done');
+ok(na.workItemStatusFor({ ...task, status: 'done' }, 'open') === 'queued', 'No on a zee-closed task → reopened (queued)');
+ok(na.workItemStatusFor({ ...task, status: 'cancelled' }, 'done') === 'done'
+   && na.workItemStatusFor({ ...task, status: 'cancelled', next_statuses: ['queued'] }, 'done') === null,
+   'a move the server\'s next_statuses forbids is not attempted');
+ok(na.workItemStatusFor(task, null) === null, 'no answer → nothing');
+ok(na.workItemChoices(task).map((c) => c.value).join(',') === 'done,open', 'the two answers are done / open');
 
 // ── 2. the node's verbs ──────────────────────────────────────────────────────
 console.log('\na task/activity node offers assign · done · cancel');
@@ -60,9 +74,10 @@ ok(na.xellWorkItem(x1, [older, closed])?.id === 'c1', 'a xell whose zee closed i
 ok(na.xellWorkItem(x1, [closed, { ...task, id: 'o1' }])?.id === 'o1', 'an OPEN card wins over a closed one');
 ok(na.xellWorkItem({ id: 'x1', work_item: task }, [])?.id === 'i1', 'the cell\'s own item is used when it has one');
 ok(na.xellWorkItem({ id: 'zz' }, [closed]) === null, 'another xell\'s card is not picked up');
-ok(/already done/.test(na.workItemTeardownLine(closed)), 'the teardown confirm says a closed card is already done');
-ok(/will be marked DONE/.test(na.workItemTeardownLine(task, true)) && /stays OPEN/.test(na.workItemTeardownLine(task, false)),
-   'and says whether an open one will be closed or stays open');
+ok(/stays done/.test(na.workItemTeardownLine(closed, 'done')) && /REOPENED/.test(na.workItemTeardownLine(closed, 'open')),
+   'the teardown confirm says what the answer does to a zee-closed card (stays done / reopened)');
+ok(/will be marked DONE/.test(na.workItemTeardownLine(task, 'done')) && /stays working/.test(na.workItemTeardownLine(task, 'open')),
+   'and to an open one (marked done / stays as it is)');
 ok(na.workItemTeardownLine(null) === '', 'a xell with no card adds nothing');
 
 // ── 2c. a vacant task/activity hexagon's right-click menu ─────────────────────
@@ -98,15 +113,17 @@ console.log('\nApp.jsx asks, then applies the answer only after the teardown');
 const app = readFileSync('web/src/App.jsx', 'utf8');
 const fn = app.slice(app.indexOf('async function markXellDone('));
 const askAt = fn.indexOf('shouldAskWorkItemDone(workItem)');
+ok(/showChoice\(workItemDoneQuestion\(workItem, x\.slug\)/.test(fn) && /if \(!itemAnswer\) return;/.test(fn),
+   'it is a Yes/No CHOICE — Cancel/Escape stops the whole mark-done, it is never read as an answer');
 const typedAt = fn.indexOf("!== 'done') {");
 const tearAt = fn.indexOf('await markDone(x.task_id');
-const patchAt = fn.indexOf("patchWorkItem(workItem.id, { status: 'done'");
+const patchAt = fn.indexOf('patchWorkItem(workItem.id, { status: itemTo');
 const firstConfirmAt = fn.indexOf('const ok = await showConfirm(');
 ok(askAt > 0 && firstConfirmAt > 0 && askAt < firstConfirmAt && askAt < typedAt,
    'the task question comes FIRST — before the teardown confirm and the "type: done" box (it was missed behind them)');
 ok(/taskLine/.test(fn.slice(firstConfirmAt, typedAt)) && /taskLine/.test(fn.slice(typedAt - 400, typedAt + 200)),
    'and both teardown confirmations repeat what happens to the task');
-ok(tearAt > askAt && patchAt > tearAt, 'the task is closed only AFTER the teardown call returned');
+ok(tearAt > askAt && patchAt > tearAt, 'the answer is applied only AFTER the teardown call returned');
 ok(/markXellDone\(x, diff, refresh, \{[^}]*workItem \}\)/.test(app) && /const workItem = xellWorkItem\(x, workItems\)/.test(app),
    'the flower/context-menu done passes the xell\'s work item — resolved from the WHOLE plan, closed ones included');
 ok(/kind === 'workDone'/.test(app), 'the context menu\'s workDone is handled');
@@ -121,10 +138,14 @@ const mgr = readFileSync('web/src/Manager.jsx', 'utf8');
 const card = mgr.slice(mgr.indexOf('export function DoneSuggestionCard('));
 const mAsk = card.indexOf('shouldAskWorkItemDone(workItem)');
 const mDecide = card.indexOf('await decideDoneSuggestion(');
-const mPatch = card.indexOf("patchWorkItem(workItem.id, { status: 'done'");
+const mPatch = card.indexOf('patchWorkItem(workItem.id, { status: itemTo');
 ok(mAsk > 0 && mDecide > mAsk && mPatch > mDecide, 'asked before approving, applied after the approve returned');
 ok(/r\?\.result\?\.ok === true/.test(card), 'and only when the xell was actually closed (not held, not refused)');
-ok(/workItem=\{workItemForXell\(open\.x\.id\)\}/.test(app), 'the bar hands the card its xell\'s open work item');
+ok(/workItem=\{workItemForXell\(open\.x\.id\)\}/.test(app) && /workItemForXell=\{\(id\) => xellWorkItem\(\{ id \}, workItems\)\}/.test(app),
+   'the bar hands the card its xell\'s work item, open or zee-closed');
+const dlg = readFileSync('web/src/Dialog.jsx', 'utf8');
+ok(/export function showChoice/.test(dlg) && /d\.kind === 'choice'\) \? null/.test(dlg),
+   'showChoice exists, and Escape/backdrop answer null (neither choice)');
 
 console.log(fail ? `\n${fail} FAILED` : '\nall passed');
 process.exit(fail ? 1 : 0);
