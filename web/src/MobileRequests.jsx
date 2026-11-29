@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { decideLanding, withdrawLanding, decideShip, deferShip } from './api.js';
 import { mobileRequests, requestStatusLabel, reviewSummary } from './mobileList.js';
+import XellLink from './XellLink.jsx';
 
 // ────────────────────────────────────────────────────────────────────────────────
 // LAND / SHIP REQUESTS on /m — the human gates, phone-sized.
@@ -25,7 +26,7 @@ const fmtWhen = (d) => {
 };
 const ask = (text) => { try { return window.confirm(text); } catch { return true; } };
 
-export function RequestCard({ item, onDone }) {
+export function RequestCard({ item, onDone, onOpenXell = null }) {
   const { type, req, decide } = item;
   const [busy, setBusy] = useState(null);
   const [err, setErr] = useState(null);
@@ -76,7 +77,9 @@ export function RequestCard({ item, onDone }) {
     <div className={`mob-req ${type}${decide ? ' decide' : ''} st-${req.status}`}>
       <div className="mob-req-head">
         <span className="mob-req-kind">{isShip ? '🚀 ship' : '🛬 land'}</span>
-        <span className="mob-req-who">{req.xell_slug || '(no xell)'}</span>
+        <span className="mob-req-who">{onOpenXell && req.xell_id
+          ? <XellLink id={req.xell_id} slug={req.xell_slug} onOpen={({ id }) => onOpenXell(id)} />
+          : (req.xell_slug || '(no xell)')}</span>
         <span className={`mob-req-status st-${req.status}`}>{requestStatusLabel(item)}</span>
       </div>
       <div className="mob-req-line">
@@ -124,7 +127,9 @@ export function RequestCard({ item, onDone }) {
 
 // The list of requests for the whole project (list screen) or one xell (detail screen). Decisions
 // first, receipts after; a receipt section collapses so it never pushes the xells off the screen.
-export default function MobileRequests({ fleet, xellId = null, onDone, compact = false }) {
+// onOpenXell(id): tapping the requesting xell's name opens its detail (the list view passes it; the
+// per-xell detail does not — you are already looking at that xell).
+export default function MobileRequests({ fleet, xellId = null, onDone, compact = false, onOpenXell = null }) {
   const items = mobileRequests(fleet, { xellId });
   const [showDone, setShowDone] = useState(false);
   if (!items.length) return null;
@@ -137,13 +142,13 @@ export default function MobileRequests({ fleet, xellId = null, onDone, compact =
           {open.length ? <>⚑ {open.length} request{open.length === 1 ? '' : 's'} need{open.length === 1 ? 's' : ''} your decision</> : 'Land & ship'}
         </div>
       )}
-      {open.map((it) => <RequestCard key={`${it.type}-${it.req.id}`} item={it} onDone={onDone} />)}
+      {open.map((it) => <RequestCard key={`${it.type}-${it.req.id}`} item={it} onDone={onDone} onOpenXell={onOpenXell} />)}
       {done.length > 0 && (
         <>
           <button className="mob-req-more mob-reqs-done" onClick={() => setShowDone((v) => !v)} aria-expanded={showDone}>
             {showDone ? '▾' : '▸'} {done.length} recent / in progress
           </button>
-          {showDone && done.map((it) => <RequestCard key={`${it.type}-${it.req.id}`} item={it} onDone={onDone} />)}
+          {showDone && done.map((it) => <RequestCard key={`${it.type}-${it.req.id}`} item={it} onDone={onDone} onOpenXell={onOpenXell} />)}
         </>
       )}
     </section>

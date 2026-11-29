@@ -64,6 +64,7 @@ import WorkConsole, { WORK_VIEWS } from './work/WorkConsole.jsx';
 import MedicBay from './MedicBay.jsx';
 // the honeycomb's WORK-NODE hierarchy reads the same plan the board does
 import { listWorkItems, deployWorkItem, createWorkItem, patchWorkItem } from './work/workApi.js';
+import { FOCUS_XELL_EVENT } from './XellLink.jsx';
 import { shouldAskWorkItemDone, workItemDoneQuestion, workNodeActions, workNodeConfirm } from './hive/workNode.js';
 import DeliveryTelemetry from './DeliveryTelemetry.jsx';
 import Toasts from './Toasts.jsx';
@@ -484,6 +485,15 @@ export default function App() {
   // against the CURRENT plan from inside a listener that is not re-bound on every refetch.
   const workItemsRef = useRef([]);
   useEffect(() => { workItemsRef.current = workItems; }, [workItems]);
+  // A CLICKED XELL NAME on a land/ship/seed card (XellLink.jsx) → focus that xell on the honeycomb.
+  // Listened for ONCE here; the handler needs the plan levels computed below the loading guard, so
+  // it is re-pointed every render through this ref rather than being a hook down there.
+  const focusXellRef = useRef(null);
+  useEffect(() => {
+    const on = (e) => focusXellRef.current?.(e.detail || {});
+    window.addEventListener(FOCUS_XELL_EVENT, on);
+    return () => window.removeEventListener(FOCUS_XELL_EVENT, on);
+  }, []);
   const applyFleet = useCallback((f) => {
     if (f && (!projectIdRef.current || f.project?.id === projectIdRef.current)) setFleet(f);
   }, []);
@@ -1362,6 +1372,28 @@ export default function App() {
   // (a search is not a level: what it hides is said by its own "N of M match" chip, not this one)
   const otherLevelXells = levelXellCount != null && !flatHive ? Math.max(0, xells.length - levelXellCount) : 0;
 
+  // FOCUS A XELL from a gate card's name: switch the pane to the honeycomb, drill to the level its
+  // open work item is drawn at (the item's open ancestors below the project root — the same rule
+  // itemReachable levels by; an unreachable or itemless xell is drawn at the root), clear a search
+  // that could hide it, and bloom its flower. A xell not in this project's fleet (retired, or another
+  // project's) cannot be drawn, so say that rather than doing nothing.
+  focusXellRef.current = ({ id, slug }) => {
+    const x = (id && xells.find((xx) => xx.id === id)) || (slug && xells.find((xx) => xx.slug === slug)) || null;
+    if (!x) {
+      showAlert(`${slug || 'That xell'} is not on this project's honeycomb — it may be retired, or in another project.`);
+      return;
+    }
+    const it = openItems.find((i) => i.xell_id === x.id) || null;
+    const path = it && itemReachable(it, openItemById, rootWorkItem?.id)
+      ? (it.ancestor_ids || []).filter((aid) => aid !== it.id && aid !== rootWorkItem?.id && openItemById.has(aid))
+          .map((aid) => ({ id: aid, title: openItemById.get(aid).title }))
+      : [];
+    setHoneyView('hive');
+    setHiveMode('nodes');
+    setNodePath(path);
+    setXellQuery(''); setXellSearchOpen(false);
+    setExpandedId(x.id);
+  };
   // drill into a project: select it and land at its root level
   const openProjectLevel = (p) => {
     if (!p?.id) return;

@@ -483,7 +483,7 @@ function MobileList() {
           {err && <div className="mob-err" onClick={() => setErr(null)}>⚠ {err} <span className="mob-x">✕</span></div>}
 
           {/* LAND / SHIP REQUESTS — the human gates, answerable from the phone (MobileRequests.jsx) */}
-          <MobileRequests fleet={fleet} onDone={refresh} />
+          <MobileRequests fleet={fleet} onDone={refresh} onOpenXell={openXell} />
 
           <div className="mob-count">
             <span className="mob-count-txt">

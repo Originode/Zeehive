@@ -4219,3 +4219,11 @@ html.mob-page .zeeterm.full { height: 100dvh; max-height: 100dvh; }
 .mob-directive-text { font-size: 14px; line-height: 1.55; color: var(--text);
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
   white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow-y: auto; }
+
+/* XellLink — a xell name on a gate card that focuses the xell (XellLink.jsx). Reads as the bold
+   name it replaced, plus an underline on hover so it is discoverably clickable. */
+.xell-link {
+  background: none; border: 0; padding: 0; margin: 0; font: inherit; font-weight: 700;
+  color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px;
+}
+.xell-link:hover, .xell-link:focus-visible { text-decoration: underline solid; color: #f5b942; outline: none; }

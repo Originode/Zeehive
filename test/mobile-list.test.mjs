@@ -182,7 +182,7 @@ const mr = readFileSync(new URL('../web/src/MobileRequests.jsx', import.meta.url
 ok(/decideLanding\(req\.id, 'approve'\)/.test(mr) && /decideShip\(req\.id, 'approve'\)/.test(mr) && /withdrawLanding\(/.test(mr) && /deferShip\(/.test(mr),
    'the buttons go through the console\'s own API doors (decideLanding / decideShip / withdrawLanding / deferShip)');
 ok(/CURRENT TIP of main/.test(mr) && /refused for good/.test(mr), 'with the console\'s confirmation words before a ship / a reject');
-ok(src.includes('<MobileRequests fleet={fleet} onDone={refresh} />') && src.includes('<MobileRequests fleet={fleet} xellId={xell.id}'),
+ok(src.includes('<MobileRequests fleet={fleet} onDone={refresh} onOpenXell={openXell} />') && src.includes('<MobileRequests fleet={fleet} xellId={xell.id}'),
    'shown on the list screen and on each xell\'s own screen');
 
 console.log(fail ? `\n✗ ${fail} FAILED` : '\n✓ all passed');
