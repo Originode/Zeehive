@@ -2243,6 +2243,12 @@ a.cbox:hover { border-color: var(--accent); }
 .hive-crumbs .hive-xells-only { margin-top: 2px; }
 .hive-crumbs .hive-xells-only.on { color: #1a1205; background: #f5b942; border-color: #f5b942; }
 .hive-crumbs .hive-crumbs-break { flex-basis: 100%; height: 0; }
+/* the CURRENT node's verbs (assign zee · mark done · cancel), right after its crumb */
+.hive-crumbs .hive-node-acts { display: inline-flex; gap: 4px; margin-left: 8px; }
+.hive-crumbs .hive-node-act { color: #9fd3a8; border-color: #2f5a3a; }
+.hive-crumbs .hive-node-act:hover { color: #e6f5e9; border-color: #5fae73; }
+.hive-crumbs .hive-node-act.danger { color: #e7a1a1; border-color: #5a2f2f; }
+.hive-crumbs .hive-node-act.danger:hover { color: #fbe3e3; border-color: #c25b5b; }
 .hive-crumbs .hive-search {
   pointer-events: auto; margin-left: 4px;
   display: inline-flex; align-items: center; gap: 4px;

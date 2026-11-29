@@ -5,6 +5,7 @@ import { isManagerXell, isRouterXell, crewLinks, relatedTo, focusIdOf, hexDim, r
 import { providerArtOf } from '../providerArt.js';
 import { harnessGear, drawGearLayer } from '../harnessGear.js';
 import { PLUS_MENU_OPTIONS, WORK_NODE_OPTIONS } from './plusMenu.js';
+import { shouldAskWorkItemDone } from './workNode.js';
 
 // ── palette ───────────────────────────────────────────────────────────────────
 const COL = {
@@ -3205,6 +3206,11 @@ export function xellContextMenuItems(x, diff) {
         tone: VERB_MENU_TONE[kind] || '',
       });
     }
+  }
+  // THE XELL'S WORK ITEM — closing the task/activity it carries is its own decision, separate from
+  // tearing the xell down (hive/workNode.js). Offered only for an OPEN task/activity.
+  if (!x.is_production && shouldAskWorkItemDone(x.work_item)) {
+    items.push({ kind: 'workDone', label: `✓ Mark its ${x.work_item.kind} done (keep the xell)`, tone: '' });
   }
   return items;
 }

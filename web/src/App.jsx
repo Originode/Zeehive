@@ -63,7 +63,8 @@ import WorkConsole, { WORK_VIEWS } from './work/WorkConsole.jsx';
 // snapshot, not the honeycomb, not the pool). This is their separate UI (docs/medic-meta-plane-plan.md §5).
 import MedicBay from './MedicBay.jsx';
 // the honeycomb's WORK-NODE hierarchy reads the same plan the board does
-import { listWorkItems, deployWorkItem, createWorkItem } from './work/workApi.js';
+import { listWorkItems, deployWorkItem, createWorkItem, patchWorkItem } from './work/workApi.js';
+import { shouldAskWorkItemDone, workItemDoneQuestion, workNodeActions, workNodeConfirm } from './hive/workNode.js';
 import DeliveryTelemetry from './DeliveryTelemetry.jsx';
 import Toasts from './Toasts.jsx';
 // THE URL IS THE WORK-NODE PATH — /<project>/<child>/<child>. See web/src/route.js for the scheme.
@@ -1399,6 +1400,30 @@ export default function App() {
         onRetry: () => { dismissToast(id); assignNodeZee(item); } });
     }
   };
+  // A WORK NODE's own verbs (hive/workNode.js): deploy a zee onto it, or close it (done/cancel)
+  // through the item's ordinary PATCH — the server validates the transition. Closing the node you
+  // are standing in steps back up a level: a finished node is no longer drawn, so it has no level.
+  const runNodeAction = async (verb, item) => {
+    if (!item?.id) return;
+    if (verb === 'deploy') { assignNodeZee(item); return; }
+    const liveXell = item.xell_id ? xells.find((xx) => xx.id === item.xell_id) || null : null;
+    const status = verb === 'done' ? 'done' : verb === 'cancel' ? 'cancelled' : null;
+    if (!status) return;
+    const msg = workNodeConfirm(verb, item, { liveXell, openChildren: nodeChildCount.get(item.id) || 0 });
+    if (!(await showConfirm(msg, { okLabel: verb === 'done' ? `Mark ${item.kind} done` : `Cancel ${item.kind}`,
+      cancelLabel: 'Keep it open', variant: verb === 'cancel' ? 'danger' : 'info' }))) return;
+    try {
+      await patchWorkItem(item.id, { status, actor: 'human@console' });
+      setNodePath((path) => {
+        const at = path.findIndex((n) => n.id === item.id);
+        return at >= 0 ? path.slice(0, at) : path;
+      });
+      const id = `wi-${status}-${item.id}-${Date.now()}`;
+      pushToast({ id, kind: 'success', title: `${item.kind} ${status}`, onRetry: null, body: `“${item.title}” is ${status}.` });
+      setTimeout(() => dismissToast(id), 5000);
+      refresh();
+    } catch (e) { showAlert(e?.message || String(e), { variant: 'error' }); }
+  };
 
   // ── the '+ hexagon' create menu's actions ────────────────────────────────────
   // kind ∈ 'prompt'|'manager'|'ticket' (main level) | 'project'|'activity'|'task' (work_node sub).
@@ -1525,7 +1550,16 @@ export default function App() {
       buildXell(x.id, false).catch(buildErr); return;
     }
     if (kind === 'done') {
-      markXellDone(x, diff, refresh, { landing: landingByXell[x.id], prs: prsFor(x), ship: shipByXell[x.id] });
+      // the OPEN work item this xell carries (the cell's own, or — from a flat/search view — the
+      // plan's) so mark-done can ask whether that task is finished too
+      const workItem = x.work_item || openItems.find((i) => i.xell_id === x.id) || null;
+      markXellDone(x, diff, refresh, { landing: landingByXell[x.id], prs: prsFor(x), ship: shipByXell[x.id], workItem });
+      return;
+    }
+    // ✓ the xell's TASK done (context menu) — closes the card only; the xell is not torn down
+    if (kind === 'workDone') {
+      const item = x.work_item || openItems.find((i) => i.xell_id === x.id) || null;
+      if (item) runNodeAction('done', item);
       return;
     }
     // ♻ SWAP — done's cheaper neighbour: keep the xell, change who is in it. The composer collects
@@ -1702,6 +1736,24 @@ export default function App() {
                     {n.title}</button>
                 </React.Fragment>
               ))}
+              {/* THE NODE'S OWN VERBS — standing inside a task/activity, act on IT without leaving
+                  for the board: deploy a zee onto it (when none is live on it), mark it done, cancel
+                  it. The list is hive/workNode.js's, so the bar and its test cannot drift. */}
+              {nodePath.length > 0 && (() => {
+                const ctxItem = workItemById.get(ctxItemId);
+                const liveXell = ctxItem?.xell_id ? xells.find((xx) => xx.id === ctxItem.xell_id) || null : null;
+                const acts = workNodeActions(ctxItem, { liveXell });
+                if (!acts.length) return null;
+                return (
+                  <span className="hive-node-acts" data-testid="hive-node-actions">
+                    {acts.map((a) => (
+                      <button key={a.kind} className={`hive-crumb hive-node-act${a.tone === 'danger' ? ' danger' : ''}`}
+                              data-testid={`hive-node-act-${a.kind}`} title={a.title}
+                              onClick={() => runNodeAction(a.kind, ctxItem)}>{a.label}</button>
+                    ))}
+                  </span>
+                );
+              })()}
               {/* XELL SEARCH — the 🔍 chip opens a keyword box (hotkey `/`, Ctrl/⌘+K or Ctrl/⌘+F). Every
                   keyword must match (slug, branch, task, zee, harness, runtime, model, status, card
                   title); while set, the honeycomb draws the matches from EVERY level. */}
@@ -2121,6 +2173,7 @@ export default function App() {
       <NeedsYouBar xells={xells} links={crewOfFleet} landingByXell={landingByXell} prsFor={prsFor} onJump={setExpandedId}
                    prodBindByXell={prodBindByXell} seedByXell={seedByXell}
                    doneSuggestByXell={doneSuggestByXell}
+                   workItemForXell={(id) => openItems.find((i) => i.xell_id === id) || null}
                    blockers={projectBlockers} blockersProjectName={project?.name || ''}
                    medicEmergency={medicEmergency} medicDismissals={medicDismissals}
                    onDispatchMedic={handleDispatchMedic}
@@ -2346,7 +2399,7 @@ function openProtocol(url) {
 async function markXellDone(x, diff, onDone, ctx = {}) {
   // ctx = { landing, prs, ship } — the card has these in scope and passes them so the "in use"
   // gate below can fire; the flower toolbar calls with none, which just degrades to inUse=0.
-  const { landing, prs, ship } = ctx;
+  const { landing, prs, ship, workItem } = ctx;
   // Teardown deletes the worktree AND the branch, so anything not landed on main dies with it.
   // Spell out exactly what is at stake BEFORE asking — a generic "cannot be undone" let a single
   // click destroy a working xell that had an uncommitted file in it.
@@ -2405,8 +2458,25 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
       { variant: 'danger', placeholder: 'type: done', okLabel: 'Confirm', title: 'Type to confirm' });
     if ((typed || '').trim().toLowerCase() !== 'done') { if (typed !== null) showAlert('Not confirmed — type "done" to proceed. Nothing was touched.'); return; }
   }
+  // THE WORK ITEM IS A SEPARATE DECISION. Tearing the xell down says nothing about whether the
+  // task/activity it carried is finished (worksync never closes a card by itself), so ASK — after
+  // the teardown is confirmed, and apply the answer only once the xell is really gone (markDone and
+  // reapXell both THROW on a refused teardown, so a refusal never closes the card). "No", or
+  // dismissing the question, leaves the card open: a vacant seat a zee can be deployed onto.
+  const closeItem = shouldAskWorkItemDone(workItem)
+    ? await showConfirm(workItemDoneQuestion(workItem, x.slug),
+        { title: `Is the ${workItem.kind} completed?`, okLabel: `Yes — mark ${workItem.kind} done`,
+          cancelLabel: 'No — leave it open' })
+    : false;
   try {
     const r = x.task_id ? await markDone(x.task_id, 'mark', active) : await reapXell(x.id, 'human-cleanup', active);
+    if (closeItem) {
+      try { await patchWorkItem(workItem.id, { status: 'done', actor: 'human@console' }); }
+      catch (e) {
+        showAlert(`"${x.slug}" was retired, but its ${workItem.kind} “${workItem.title}” could NOT be marked done:\n\n`
+          + `${e?.message || e}\n\nClose it from its node in the honeycomb, or on the board.`, { variant: 'error' });
+      }
+    }
     // The xell is retired either way, but don't let a half-teardown pass as clean: if the folder
     // survived (something still holds it open — usually the zee's own session), say so.
     const orphan = r?.orphaned_worktree || r?.reap?.orphaned_worktree;
@@ -2434,7 +2504,7 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
 // held landing / open PR, with the Approve/Reject buttons — inline right below the bar, so the
 // judgement is made next to its own commits without hunting for a card at the bottom of the page.
 function NeedsYouBar({ xells, links, landingByXell, prsFor, onJump, expandedId, onDecided, onDismiss, visible,
-                       prodBindByXell = {}, seedByXell = {}, doneSuggestByXell = {},
+                       prodBindByXell = {}, seedByXell = {}, doneSuggestByXell = {}, workItemForXell = () => null,
                        blockers = [], blockersProjectName = '', medicEmergency = [],
                        medicDismissals = [],
                        onDispatchMedic = null, onDismissMedicCall = null,
@@ -2588,7 +2658,7 @@ function NeedsYouBar({ xells, links, landingByXell, prsFor, onJump, expandedId, 
           {prs.map((r) => <PrCard key={r.id} req={r} onDone={onDecided} onDismiss={onDismiss} />)}
           {binds.map((r) => <ProdBindCard key={r.id} req={r} onDone={onDecided} />)}
           {seeds.map((r) => <SeedCard key={r.id} req={r} onDone={onDecided} />)}
-          {doneSugs.map((r) => <DoneSuggestionCard key={r.id} req={r} onDone={onDecided} />)}
+          {doneSugs.map((r) => <DoneSuggestionCard key={r.id} req={r} onDone={onDecided} workItem={workItemForXell(open.x.id)} />)}
           {open.tend > 0 && landings.length === 0 && prs.length === 0 && binds.length === 0
             && seeds.length === 0 && doneSugs.length === 0 && (
             <div className="ny-note">🖐 <b>{open.x.slug}</b> raised a <b>tend</b> — its zee asked for a human
