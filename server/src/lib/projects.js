@@ -236,6 +236,12 @@ export async function createProject(body) {
     // (stable_key='project:<project_id>') is created in the same transaction. The 058 trigger
     // has already made the root work_item by now; syncProjectNode materialises the plan,
     // plan_version, the project node and the root work_item node under it.
+    //
+    // A SUB-project (parent_project_id, 263) gets its OWN tree here — deliberately NOT grafted
+    // under the parent's: a work_node belongs to ONE plan_version, and 166 + 191 require exactly
+    // one parentless project node per version, so the child could not hang under the parent's node
+    // without breaking that invariant. The relation between the PROJECTS lives on the project row;
+    // each project's workflow tree stays its own.
     await syncProjectNode(dbRunner(client), project.id);
 
     await client.query('COMMIT');
