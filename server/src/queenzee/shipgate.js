@@ -24,6 +24,7 @@ import { computeShipPayload, shipAutoApproveVerdict, deployedCommitForTarget } f
 import { classifyShipFailure } from '../lib/ship-failure.js';
 import { shipDirectionVerdict, SHIP_BEHIND_LIVE_CAUSE } from '../lib/ship-direction.js';
 import { materializeEnvFile } from '../lib/environments.js';
+import { ensureProdTunnel } from '../lib/cloudflare-tunnel.js';
 import { shouldProcessNow, processPad } from './landingpad.js';
 import { setShipRefusal, clearShipRefusal } from '../lib/status.js';
 import { nudgeXellForReflection } from './nudge.js';
@@ -991,6 +992,20 @@ export async function runShipBody(ship, xell, project, site, lockKey, mode = MOD
     }
   }
 
+  // THE PROD TUNNEL (lib/cloudflare-tunnel.js): when the project has an active Cloudflare token in
+  // Project setup → Providers, make sure its cloudflared container runs on this site. BEFORE the
+  // builds on purpose — Zeehive's own server target restarts THIS process, so a step after the loop
+  // would never run when it ships itself. Idempotent (kept when nothing changed) and NEVER fatal:
+  // the step is `nonfatal`, reported on the card, and cannot fail or block the deploy.
+  if (ok) {
+    const tunnel = await ensureProdTunnel(project, site, { mode });
+    if (tunnel.method !== 'skipped') {
+      results.push(tunnel);
+      logline('ship', `tunnel: ${tunnel.method}${tunnel.container ? ` ${tunnel.container}` : ''}`
+        + `${tunnel.error ? ` — ${tunnel.error}` : ''}`);
+    }
+  }
+
   for (const c of cs) {
     if (!ok) break;   // a failed migration means NO container builds — old code, old schema, intact
     // ship.commit is the sha the HUMAN approved. Passing it (rather than letting the script say
@@ -1035,9 +1050,10 @@ export async function runShipBody(ship, xell, project, site, lockKey, mode = MOD
   // HERE — at the exact statement whose failure used to strand the ship at 'shipping'.
   // The raw log is never replaced; a failure ALSO gets a classified cause + the one identifying
   // line (ticket #58) so the card can say WHY instead of handing out a 400-character tail to scroll.
-  const failErr = ok ? null : (results.find((r) => !r.ok)?.error || 'ship failed').slice(0, 1500);
+  // A `nonfatal` step (the tunnel) can be ✗ on the card without being WHY the ship failed.
+  const failErr = ok ? null : (results.find((r) => !r.ok && !r.nonfatal)?.error || 'ship failed').slice(0, 1500);
   const classified = ok ? { cause: null, line: null }
-    : classifyShipFailure({ error: failErr, containers: results });
+    : classifyShipFailure({ error: failErr, containers: results.filter((r) => !r.nonfatal) });
   const done = await one(
     `UPDATE ship_request SET status=$2, finished_at=now(), containers=$3::jsonb, error=$4,
                             failure_cause=$5, failure_line=$6

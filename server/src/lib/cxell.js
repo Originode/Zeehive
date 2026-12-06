@@ -28,7 +28,7 @@ import { logline } from './logbus.js';
 import { config } from '../config.js';
 import { adapterFor, CLAUDE_ADAPTER, AUTH_MARKERS, SEED_MARKERS, AGENT_PROC_PATTERN,
          HEADLESS_PROC_PATTERN, resultFrom, TURN_HOOK_MARKERS } from './cxell-runtimes.js';
-import { credentialVendorMismatch, scrubEnvValue } from './provider-tokens.js';
+import { credentialVendorMismatch, scrubEnvValue, toolCredentialEnvNames } from './provider-tokens.js';
 import { gatewayEnv } from './gateway.js';
 import { meshEnabled } from './netbird.js';
 import { cxellCacheRunArgs, cxellCacheFixupCommand, CXELL_NPM_CACHE_DIR } from './npm-cache.js';
@@ -1419,10 +1419,15 @@ export async function configureCxellGitIdentity({ ctx = 'default', slug, timeout
   const safeSlug = String(slug || '').replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 120);
   const email = `${safeSlug}@xell.zeehive.local`;
   try {
-    const r = await dk(ctx, ['exec', name, 'bash', '-lc',
+    // Through dkVerdict, like every other exec whose script states its own outcome. This one decides
+    // from the marker (the script echoes IDENTITY_OK only when both config writes succeeded), so the
+    // exit code must NOT decide — reading it through plain dk meant a non-zero exit rejected before
+    // the marker was read, and a cage that DID configure its identity was reported as having failed.
+    const r = await dkVerdict(ctx, ['exec', name, 'bash', '-lc',
       `git config --global user.name 'xell' && git config --global user.email '${email}'`
-      + ` && echo IDENTITY_OK`], { timeoutMs });
-    return { ok: /IDENTITY_OK/.test(r.out || ''), slug: safeSlug, email };
+      + ` && echo IDENTITY_OK`],
+      { markers: ['IDENTITY_OK'], label: `${name}: git identity`, timeoutMs });
+    return { ok: r.verdict === 'IDENTITY_OK', slug: safeSlug, email };
   } catch (e) {
     logline('cxell', `${name}: could not configure per-xell git identity (${String(e.message).slice(0, 200)}) — `
       + 'in-cxell commits keep the baked shared identity until a rebuild fixes it');
@@ -2005,13 +2010,15 @@ export function parseCageEnvText(text) {
   return out;
 }
 
-// The SUBSET of a cage's env a resumed turn may carry: the namespaces the queenzee itself writes.
+// The SUBSET of a cage's env a resumed turn may carry: the namespaces the queenzee itself writes,
+// plus the exact vendor var of each TOOL credential (EXPO_TOKEN — provider-tokens.js `cage.env`),
+// which the queenzee also wrote and which, unlike the dispatch vendors' shared key, names its vendor.
 // Nothing else in the file was put there by us, so nothing else is forwarded.
-export function cageEnvForTurn(cageEnv, { prefixes = CAGE_ENV_PREFIXES } = {}) {
+export function cageEnvForTurn(cageEnv, { prefixes = CAGE_ENV_PREFIXES, names = toolCredentialEnvNames() } = {}) {
   const out = {};
   for (const [k, v] of Object.entries(cageEnv || {})) {
     if (v === null || v === undefined || v === '') continue;
-    if (prefixes.some((p) => k.startsWith(p))) out[k] = String(v);
+    if (prefixes.some((p) => k.startsWith(p)) || names.includes(k)) out[k] = String(v);
   }
   return out;
 }
@@ -2373,6 +2380,25 @@ function sshExecInCxell({ sshPort, slug, cmd, timeoutMs = 20000 }) {
     conn.on('error', (e) => { clearTimeout(t); done(reject, new Error(`ssh error: ${e.message}`)); });
     conn.connect({ ...dest, username: 'zee', privateKey, readyTimeout: 8000 });
   });
+}
+
+// IS A HUMAN WATCHING THIS ZEE'S PANE RIGHT NOW? True iff a tmux CLIENT is attached to the cage's
+// `zee` session — which is exactly "a dashboard terminal is open on it" (terminal-bridge.js attaches
+// with `tmux new -A -s zee`, and closing the tab detaches). Not the same question as cxellZeeActive:
+// the interactive session stays in the pane after the terminal closes, so "an agent process exists"
+// stays true for the life of the cage; an attached CLIENT is what goes away. Runs as the zee user
+// over the same SSH door the keystrokes use (the tmux server is that user's). Any failure → false,
+// which keeps the delivery the queenzee would have chosen anyway.
+export const PANE_CLIENTS_MARK = '__ZEE_PANE_CLIENTS__=';
+export async function cxellPaneWatched({ sshPort, slug, session = 'zee', timeoutMs = 8000 }) {
+  try {
+    const r = await sshExecInCxell({ sshPort, slug, timeoutMs,
+      cmd: `echo ${PANE_CLIENTS_MARK}$(tmux list-clients -t ${session} 2>/dev/null | wc -l)` });
+    const m = new RegExp(`${PANE_CLIENTS_MARK}\\s*(\\d+)`).exec(String(r?.out || ''));
+    return !!m && Number(m[1]) > 0;
+  } catch {
+    return false;
+  }
 }
 
 // ── TALKING TO A ZEE, INCLUDING ONE THAT IS MID-TURN ─────────────────────────────────────────────

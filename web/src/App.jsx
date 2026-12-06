@@ -19,7 +19,7 @@ import SwapZee from './SwapZee.jsx';
 import XellEnvironment from './XellEnvironment.jsx';
 import Directives from './Directives.jsx';
 import XellObservability from './XellObservability.jsx';
-import { showAlert, showConfirm, showPrompt } from './Dialog.jsx';
+import { showAlert, showConfirm, showPrompt, showChoice } from './Dialog.jsx';
 import { restartXellCage } from './cage.js';
 import { showDiff } from './DiffViewer.jsx';
 import ProjectSetup from './ProjectSetup.jsx';
@@ -30,7 +30,8 @@ import HiveCanvas from './hive/HiveCanvas.jsx';
 // the manager↔crew relation, read by every view that draws it (honeycomb, wires, graph — and the DOM)
 import { crewLinks } from './hive/crew.js';
 import { createXellCache } from './hive/xellCache.js';
-import { itemReachable } from './hive/level.js';
+import { itemReachable, descendantXells } from './hive/level.js';
+import { searchTokens, xellMatches, isSearchHotkey } from './hive/search.js';
 import CrewChip from './CrewChip.jsx';
 import GraphPane from './GraphPane.jsx';
 import { beginPaneReposition, readSplit } from './paneSplit.js';
@@ -53,6 +54,7 @@ import { nick } from './nick.js';
 import { ContainerMenu, isBusy } from './Container.jsx';
 import MachineMatrix from './Machines.jsx';
 import MeshStatusChip from './MeshStatus.jsx';
+import TunnelStatusChip from './TunnelStatus.jsx';
 import IngressStatusChip from './IngressStatus.jsx';
 import ZeeTerminal, { ContainerTerminal } from './ZeeTerminal.jsx';
 // a zee's badge: the AI PROVIDER's coin, wearing its harness (the honeycomb draws the same thing)
@@ -63,7 +65,9 @@ import WorkConsole, { WORK_VIEWS } from './work/WorkConsole.jsx';
 // snapshot, not the honeycomb, not the pool). This is their separate UI (docs/medic-meta-plane-plan.md §5).
 import MedicBay from './MedicBay.jsx';
 // the honeycomb's WORK-NODE hierarchy reads the same plan the board does
-import { listWorkItems, deployWorkItem, createWorkItem } from './work/workApi.js';
+import { listWorkItems, deployWorkItem, createWorkItem, patchWorkItem } from './work/workApi.js';
+import { FOCUS_XELL_EVENT } from './XellLink.jsx';
+import { shouldAskWorkItemDone, workItemDoneQuestion, workItemChoices, workItemStatusFor, workItemTeardownLine, xellWorkItem, workNodeActions, workNodeConfirm } from './hive/workNode.js';
 import DeliveryTelemetry from './DeliveryTelemetry.jsx';
 import Toasts from './Toasts.jsx';
 // THE URL IS THE WORK-NODE PATH — /<project>/<child>/<child>. See web/src/route.js for the scheme.
@@ -330,6 +334,19 @@ export default function App() {
   const [split, setSplit] = useState(null);
   useEffect(() => { setSplit(readSplit(orientation)); }, [orientation]);
   const [expandedId, setExpandedId] = useState(null); // the xell blown into a flower + action drawer
+  // XELL SEARCH (hive/search.js): the 🔍 chip in the crumb strip, hotkey `/` or Ctrl/⌘+K. While a
+  // query is set the honeycomb draws every matching xell of the project instead of one level.
+  const [xellSearchOpen, setXellSearchOpen] = useState(false);
+  const [xellQuery, setXellQuery] = useState('');
+  const xellSearchRef = useRef(null);
+  // XELLS ONLY: the honeycomb drops its levels and vacant seats and draws just the xells ASSIGNED to
+  // an open work card, from every level. A view preference, remembered per browser.
+  const [xellsOnly, setXellsOnly] = useState(() => {
+    try { return localStorage.getItem('zeehive.hive.xellsOnly') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('zeehive.hive.xellsOnly', xellsOnly ? '1' : '0'); } catch { /* private mode */ }
+  }, [xellsOnly]);
   const [termXell, setTermXell] = useState(null);  // cxell-zee terminal modal, opened from the flower
   const [msgXell, setMsgXell] = useState(null);    // message-composer modal, opened from the flower's 📨 button
   const [envXell, setEnvXell] = useState(null);    // environment panel (ticket #20) — see/pin/clear what a xell resolves to
@@ -470,6 +487,15 @@ export default function App() {
   // against the CURRENT plan from inside a listener that is not re-bound on every refetch.
   const workItemsRef = useRef([]);
   useEffect(() => { workItemsRef.current = workItems; }, [workItems]);
+  // A CLICKED XELL NAME on a land/ship/seed card (XellLink.jsx) → focus that xell on the honeycomb.
+  // Listened for ONCE here; the handler needs the plan levels computed below the loading guard, so
+  // it is re-pointed every render through this ref rather than being a hook down there.
+  const focusXellRef = useRef(null);
+  useEffect(() => {
+    const on = (e) => focusXellRef.current?.(e.detail || {});
+    window.addEventListener(FOCUS_XELL_EVENT, on);
+    return () => window.removeEventListener(FOCUS_XELL_EVENT, on);
+  }, []);
   const applyFleet = useCallback((f) => {
     if (f && (!projectIdRef.current || f.project?.id === projectIdRef.current)) setFleet(f);
   }, []);
@@ -1095,6 +1121,28 @@ export default function App() {
     return r;
   }, [loadProjects, projectId]);
 
+  // XELL SEARCH: a query belongs to ONE project's xells — switching project clears it.
+  useEffect(() => { setXellQuery(''); setXellSearchOpen(false); }, [projectId]);
+  // the hotkey (`/`, Ctrl/⌘+K or the find key Ctrl/⌘+F, never while typing elsewhere): opens the honeycomb's search box
+  // and focuses it. From the projects level it drops into the selected project first — xells are
+  // what is searched, and they live one level down.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (!isSearchHotkey(e) || honeyView !== 'hive') return;
+      // Ctrl/⌘+F a SECOND time, from inside the box, is the browser's own find again — never trap it
+      if (String(e.key).toLowerCase() === 'f' && document.activeElement === xellSearchRef.current) return;
+      if (hiveMode === 'projects') {
+        if (!projectId) return;
+        setHiveMode('nodes'); setNodePath([]); setExpandedId(null);
+      }
+      e.preventDefault();
+      setXellSearchOpen(true);
+      setTimeout(() => { xellSearchRef.current?.focus(); xellSearchRef.current?.select(); }, 0);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [honeyView, hiveMode, projectId]);
+
   if (!fleet) return <div className="app"><p className="loading">Connecting to queenzee…</p></div>;
 
   const { project, status, containers } = fleet;
@@ -1255,8 +1303,25 @@ export default function App() {
   // yet drawn NOWHERE — the "says 16 of 18 but I only see a few" miscount report. Those xells
   // must surface at the ROOT level instead of vanishing (hive/level.js holds the rule).
   const openItemById = new Map(openItems.map((i) => [i.id, i]));
+  // every live xell standing anywhere BENEATH each open node (not just its children) — a node
+  // hexagon carries it as work_xells and draws the "xells inside" beacon from it
+  const xellsUnder = descendantXells(openItems, xells, rootWorkItem?.id);
+  // XELL SEARCH: a query flattens the levels — every xell of the project, on whatever node, that
+  // holds ALL the keywords (hive/search.js). Only xells are searched; vacant seats are not drawn.
+  const searchTerms = hiveMode === 'nodes' ? searchTokens(xellQuery) : [];
+  const searching = searchTerms.length > 0;
+  const onlyAssigned = hiveMode === 'nodes' && xellsOnly;
+  const flatHive = searching || onlyAssigned;   // either one replaces the level with a flat xell list
   let hiveCells;
-  if (hiveMode === 'projects') {
+  if (flatHive) {
+    const openItemByXell = new Map(openItems.filter((i) => i.xell_id).map((i) => [i.xell_id, i]));
+    hiveCells = xells
+      .map((x) => {
+        const it = openItemByXell.get(x.id);
+        return it ? { ...x, work_item: it, work_children: nodeChildCount.get(it.id) || 0, work_xells: xellsUnder.get(it.id) || [] } : x;
+      })
+      .filter((x) => (!onlyAssigned || x.work_item) && xellMatches(x, searchTerms));
+  } else if (hiveMode === 'projects') {
     // The fleet streams ONE project at a time — the SELECTED one — so only that project's hexagon can
     // carry its xells as the status-dot legend under the count ("5 xells" → 5 coloured dots, each the
     // colour its own hexagon would be painted one level down). The other project hexagons have no xells
@@ -1277,16 +1342,16 @@ export default function App() {
     if (nodePath.length && ctxItemId) {
       const ctxItem = workItemById.get(ctxItemId);
       const zx = ctxItem?.xell_id ? xellById.get(ctxItem.xell_id) : null;
-      if (zx) { seen.add(zx.id); hiveCells.push({ ...zx, work_item: ctxItem, work_children: nodeChildCount.get(ctxItem.id) || 0 }); }
+      if (zx) { seen.add(zx.id); hiveCells.push({ ...zx, work_item: ctxItem, work_children: nodeChildCount.get(ctxItem.id) || 0, work_xells: xellsUnder.get(ctxItem.id) || [] }); }
     }
     for (const it of level) {
       const zx = it.xell_id ? xellById.get(it.xell_id) : null;
       if (zx && !seen.has(zx.id)) {
         seen.add(zx.id);
-        hiveCells.push({ ...zx, work_item: it, work_children: nodeChildCount.get(it.id) || 0 });
+        hiveCells.push({ ...zx, work_item: it, work_children: nodeChildCount.get(it.id) || 0, work_xells: xellsUnder.get(it.id) || [] });
       } else if (!zx) {
         hiveCells.push({ id: `wn:${it.id}`, hex_kind: 'worknode', slug: it.title, work_item: it,
-                         work_children: nodeChildCount.get(it.id) || 0, project_id: it.project_id });
+                         work_children: nodeChildCount.get(it.id) || 0, work_xells: xellsUnder.get(it.id) || [], project_id: it.project_id });
       }
     }
     if (!nodePath.length) {
@@ -1297,7 +1362,7 @@ export default function App() {
         // UNREACHABLE node (terminal/missing parent) surfaces at root rather than nowhere
         if (it && itemReachable(it, openItemById, rootWorkItem?.id)) continue;
         hiveCells.push(it
-          ? { ...x, work_item: it, work_children: nodeChildCount.get(it.id) || 0 }
+          ? { ...x, work_item: it, work_children: nodeChildCount.get(it.id) || 0, work_xells: xellsUnder.get(it.id) || [] }
           : x);
       }
     }
@@ -1306,8 +1371,31 @@ export default function App() {
   // whole-project count against this, so "16 of 18 in use" over five hexagons reads as levelling,
   // not as a miscount. Projects mode draws no xells at all, so the chip stays silent there.
   const levelXellCount = hiveMode === 'nodes' ? hiveCells.filter((c) => !c.hex_kind).length : null;
-  const otherLevelXells = levelXellCount != null ? Math.max(0, xells.length - levelXellCount) : 0;
+  // (a search is not a level: what it hides is said by its own "N of M match" chip, not this one)
+  const otherLevelXells = levelXellCount != null && !flatHive ? Math.max(0, xells.length - levelXellCount) : 0;
 
+  // FOCUS A XELL from a gate card's name: switch the pane to the honeycomb, drill to the level its
+  // open work item is drawn at (the item's open ancestors below the project root — the same rule
+  // itemReachable levels by; an unreachable or itemless xell is drawn at the root), clear a search
+  // that could hide it, and bloom its flower. A xell not in this project's fleet (retired, or another
+  // project's) cannot be drawn, so say that rather than doing nothing.
+  focusXellRef.current = ({ id, slug }) => {
+    const x = (id && xells.find((xx) => xx.id === id)) || (slug && xells.find((xx) => xx.slug === slug)) || null;
+    if (!x) {
+      showAlert(`${slug || 'That xell'} is not on this project's honeycomb — it may be retired, or in another project.`);
+      return;
+    }
+    const it = openItems.find((i) => i.xell_id === x.id) || null;
+    const path = it && itemReachable(it, openItemById, rootWorkItem?.id)
+      ? (it.ancestor_ids || []).filter((aid) => aid !== it.id && aid !== rootWorkItem?.id && openItemById.has(aid))
+          .map((aid) => ({ id: aid, title: openItemById.get(aid).title }))
+      : [];
+    setHoneyView('hive');
+    setHiveMode('nodes');
+    setNodePath(path);
+    setXellQuery(''); setXellSearchOpen(false);
+    setExpandedId(x.id);
+  };
   // drill into a project: select it and land at its root level
   const openProjectLevel = (p) => {
     if (!p?.id) return;
@@ -1346,6 +1434,30 @@ export default function App() {
         onRetry: () => { dismissToast(id); assignNodeZee(item); } });
     }
   };
+  // A WORK NODE's own verbs (hive/workNode.js): deploy a zee onto it, or close it (done/cancel)
+  // through the item's ordinary PATCH — the server validates the transition. Closing the node you
+  // are standing in steps back up a level: a finished node is no longer drawn, so it has no level.
+  const runNodeAction = async (verb, item) => {
+    if (!item?.id) return;
+    if (verb === 'deploy') { assignNodeZee(item); return; }
+    const liveXell = item.xell_id ? xells.find((xx) => xx.id === item.xell_id) || null : null;
+    const status = verb === 'done' ? 'done' : verb === 'cancel' ? 'cancelled' : null;
+    if (!status) return;
+    const msg = workNodeConfirm(verb, item, { liveXell, openChildren: nodeChildCount.get(item.id) || 0 });
+    if (!(await showConfirm(msg, { okLabel: verb === 'done' ? `Mark ${item.kind} done` : `Cancel ${item.kind}`,
+      cancelLabel: 'Keep it open', variant: verb === 'cancel' ? 'danger' : 'info' }))) return;
+    try {
+      await patchWorkItem(item.id, { status, actor: 'human@console' });
+      setNodePath((path) => {
+        const at = path.findIndex((n) => n.id === item.id);
+        return at >= 0 ? path.slice(0, at) : path;
+      });
+      const id = `wi-${status}-${item.id}-${Date.now()}`;
+      pushToast({ id, kind: 'success', title: `${item.kind} ${status}`, onRetry: null, body: `“${item.title}” is ${status}.` });
+      setTimeout(() => dismissToast(id), 5000);
+      refresh();
+    } catch (e) { showAlert(e?.message || String(e), { variant: 'error' }); }
+  };
 
   // ── the '+ hexagon' create menu's actions ────────────────────────────────────
   // kind ∈ 'prompt'|'manager'|'ticket' (main level) | 'project'|'activity'|'task' (work_node sub).
@@ -1375,7 +1487,8 @@ export default function App() {
         if (hiveMode === 'nodes') {
           const parent = rootWorkItem;   // the current project's root work_item (title = project name)
           setNestedProject({
-            parent_id: parent?.id || null,
+            parent_id: parent?.id || null,              // the work_node this was opened from (display)
+            parent_project_id: project?.id || null,     // the PERSISTED parent link (migration 263)
             parent_name: parent?.title || project?.name || '',
             parent_repo_root: project?.repo_root || '',
           });
@@ -1471,7 +1584,16 @@ export default function App() {
       buildXell(x.id, false).catch(buildErr); return;
     }
     if (kind === 'done') {
-      markXellDone(x, diff, refresh, { landing: landingByXell[x.id], prs: prsFor(x), ship: shipByXell[x.id] });
+      // the work item this xell carries — open first, else its most recent closed one, so mark-done
+      // asks whether an open task is finished and NAMES one that is already closed (hive/workNode.js)
+      const workItem = xellWorkItem(x, workItems);
+      markXellDone(x, diff, refresh, { landing: landingByXell[x.id], prs: prsFor(x), ship: shipByXell[x.id], workItem });
+      return;
+    }
+    // ✓ the xell's TASK done (context menu) — closes the card only; the xell is not torn down
+    if (kind === 'workDone') {
+      const item = x.work_item || openItems.find((i) => i.xell_id === x.id) || null;
+      if (item) runNodeAction('done', item);
       return;
     }
     // ♻ SWAP — done's cheaper neighbour: keep the xell, change who is in it. The composer collects
@@ -1648,6 +1770,69 @@ export default function App() {
                     {n.title}</button>
                 </React.Fragment>
               ))}
+              {/* THE NODE'S OWN VERBS — standing inside a task/activity, act on IT without leaving
+                  for the board: deploy a zee onto it (when none is live on it), mark it done, cancel
+                  it. The list is hive/workNode.js's, so the bar and its test cannot drift. */}
+              {nodePath.length > 0 && (() => {
+                const ctxItem = workItemById.get(ctxItemId);
+                const liveXell = ctxItem?.xell_id ? xells.find((xx) => xx.id === ctxItem.xell_id) || null : null;
+                const acts = workNodeActions(ctxItem, { liveXell });
+                if (!acts.length) return null;
+                return (
+                  <span className="hive-node-acts" data-testid="hive-node-actions">
+                    {acts.map((a) => (
+                      <button key={a.kind} className={`hive-crumb hive-node-act${a.tone === 'danger' ? ' danger' : ''}`}
+                              data-testid={`hive-node-act-${a.kind}`} title={a.title}
+                              onClick={() => runNodeAction(a.kind, ctxItem)}>{a.label}</button>
+                    ))}
+                  </span>
+                );
+              })()}
+              {/* XELL SEARCH — the 🔍 chip opens a keyword box (hotkey `/`, Ctrl/⌘+K or Ctrl/⌘+F). Every
+                  keyword must match (slug, branch, task, zee, harness, runtime, model, status, card
+                  title); while set, the honeycomb draws the matches from EVERY level. */}
+              {/* the FIND tools take their own row under the crumbs: a deep crumb trail would otherwise
+                  push them under the view chips on the right */}
+              <span className="hive-crumbs-break" />
+              {/* XELLS ONLY — a toggle: just the xells assigned to a work card, from every level */}
+              <button className={`hive-crumb hive-xells-only${xellsOnly ? ' on' : ''}`} data-testid="xells-only-btn"
+                      title={xellsOnly ? 'Showing only xells assigned to a work card (every level) — click to show the level again'
+                        : 'Show only the xells assigned to a work card, from every level (hides vacant seats and unassigned xells)'}
+                      onClick={() => setXellsOnly((v) => !v)}>◉ xells only</button>
+              {xellSearchOpen || xellQuery ? (<>
+                <span className={`hive-search${searching && !hiveCells.length ? ' none' : ''}`}
+                      data-testid="xell-search">
+                  <span className="hive-search-ico">🔍</span>
+                  <input ref={xellSearchRef} className="hive-search-input" data-testid="xell-search-input"
+                         type="search" placeholder="search xells…" value={xellQuery} autoFocus
+                         onChange={(e) => setXellQuery(e.target.value)}
+                         onBlur={() => { if (!xellQuery.trim()) setXellSearchOpen(false); }}
+                         onKeyDown={(e) => {
+                           if (e.key === 'Escape') {
+                             // own the Escape: the canvas's window handler would also close the
+                             // flower / reset the view
+                             e.stopPropagation();
+                             setXellQuery(''); setXellSearchOpen(false); e.currentTarget.blur();
+                           } else if (e.key === 'Enter' && hiveCells.length === 1 && !hiveCells[0].hex_kind) {
+                             setExpandedId(hiveCells[0].id);   // one match → open its flower
+                           }
+                         }} />
+                  {searching && (
+                    <span className="hive-search-count" data-testid="xell-search-count"
+                          title="xells of this project matching every keyword, across all levels">
+                      {hiveCells.length} of {xells.length}</span>
+                  )}
+                  <button className="hive-search-clear" title="clear the search (Esc)"
+                          onClick={() => { setXellQuery(''); setXellSearchOpen(false); }}>✕</button>
+                </span>
+              </>) : (
+                <button className="hive-crumb hive-search-btn" data-testid="xell-search-btn"
+                        title="Search & filter xells by keyword  ( / · Ctrl+K · Ctrl+F )"
+                        onClick={() => {
+                          setXellSearchOpen(true);
+                          setTimeout(() => xellSearchRef.current?.focus(), 0);
+                        }}>🔍</button>
+              )}
             </>
           )}
         </div>
@@ -1671,6 +1856,7 @@ export default function App() {
                     queenzeeActivity={qzActivity}
                     shipping={fleet.shipping || []}
                     onOpenProject={openProjectLevel} onOpenNode={openNodeLevel} onNodeAssign={assignNodeZee}
+                    onNodeAction={(verb, item) => (verb === 'open' ? openNodeLevel(item) : runNodeAction(verb, item))}
                     onPlusAction={handlePlusAction}
                     onQueenzeeTerminal={openQueenzeeTerminal}
                     qzTerminalStatus={qzTerminal.status}
@@ -1826,6 +2012,14 @@ export default function App() {
                         onClick={() => doGitHubPR(true)}
                         title="Open a PR AND merge it into the default branch on GitHub">⇅ PR ⟳</button>
               )}
+              {/* The probe ANSWERED and said no: say why, instead of the PR button just vanishing
+                  ("I can't do a pull request" with nothing on screen to explain it). */}
+              {githubAccessState && !githubAccessState.can_pr && (
+                <button className="gh-btn blocked"
+                        onClick={() => showAlert(`⇅ PR is unavailable for this project.\n\n${githubAccessState.reason || 'the GitHub token cannot open PRs on this repo'}.`,
+                          { title: 'Why can’t I open a pull request?', variant: 'error' })}
+                        title={`⇅ PR unavailable — ${githubAccessState.reason || 'the GitHub token cannot open PRs on this repo'}`}>⇅ PR ⚠</button>
+              )}
               {githubOut && !githubOut.busy && (
                 <a className={`gh-out${!githubOut.pushed && !githubOut.opened && !githubOut.pulled && githubOut.kind !== 'commit' ? ' bad' : ''}`}
                    href={githubOut?.url || null} target="_blank" rel="noreferrer"
@@ -1911,9 +2105,12 @@ export default function App() {
             panel — the surface that configures and stands the plane up. */}
         <MeshStatusChip machines={fleet.machines}
                         onOpenMesh={(key) => setMeshFocus((f) => ({ key, n: (f?.n || 0) + 1 }))} />
+        {/* PROD CLOUDFLARE TUNNEL — online? (TunnelStatus.jsx). Nothing until a token is connected in
+            Project setup → Providers; when configured but not online, a ↻ checks again / starts it. */}
+        <TunnelStatusChip projectId={projectId || project.id} />
 
-        {/* PUBLIC REACHABILITY — the third "is our own infrastructure answering?" chip, and the
-            only one that asks the question from OUTSIDE: does production answer at the hostnames
+        {/* PUBLIC REACHABILITY — the OTHER HALF of the tunnel chip above, and the only chip that
+            asks its question from OUTSIDE: does production answer at the hostnames
             it claims, and is what answers actually our build? A configured tunnel told the console
             nothing until this existed (live 2026-09-24: "tunnel online", no DNS record, route
             origin pointing at a localhost the tunnel container never shared with the webapp). Loud
@@ -2025,6 +2222,7 @@ export default function App() {
       <NeedsYouBar xells={xells} links={crewOfFleet} landingByXell={landingByXell} prsFor={prsFor} onJump={setExpandedId}
                    prodBindByXell={prodBindByXell} seedByXell={seedByXell}
                    doneSuggestByXell={doneSuggestByXell}
+                   workItemForXell={(id) => xellWorkItem({ id }, workItems)}
                    blockers={projectBlockers} blockersProjectName={project?.name || ''}
                    medicEmergency={medicEmergency} medicDismissals={medicDismissals}
                    onDispatchMedic={handleDispatchMedic}
@@ -2250,7 +2448,7 @@ function openProtocol(url) {
 async function markXellDone(x, diff, onDone, ctx = {}) {
   // ctx = { landing, prs, ship } — the card has these in scope and passes them so the "in use"
   // gate below can fire; the flower toolbar calls with none, which just degrades to inUse=0.
-  const { landing, prs, ship } = ctx;
+  const { landing, prs, ship, workItem } = ctx;
   // Teardown deletes the worktree AND the branch, so anything not landed on main dies with it.
   // Spell out exactly what is at stake BEFORE asking — a generic "cannot be undone" let a single
   // click destroy a working xell that had an uncommitted file in it.
@@ -2281,8 +2479,22 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
   // a reason for more friction: marking done is the human's job (House rule 4), and a live zee
   // whose work is already on main loses nothing when it goes — you just restart it.
   const active = !!x.zee_id && (x.cli_active === true || ['spawning', 'online', 'working'].includes(x.zee_status));
+  // THE WORK ITEM IS A SEPARATE DECISION, AND IT IS ASKED FIRST — ALWAYS. Tearing the xell down says
+  // nothing about whether the task/activity it carried is finished, and the card's own status is not
+  // an answer either (a zee may have closed it — that is its claim, not the human's decision). So
+  // the human answers Yes/No for every task/activity, open or closed; Cancel stops the whole
+  // mark-done with nothing touched. The answer is APPLIED only after the teardown succeeds
+  // (markDone and reapXell both THROW on a refusal): Yes closes an open card, No reopens a closed one.
+  let itemAnswer = null;
+  if (shouldAskWorkItemDone(workItem)) {
+    itemAnswer = await showChoice(workItemDoneQuestion(workItem, x.slug),
+      { title: `Is the ${workItem.kind} completed?`, choices: workItemChoices(workItem), cancelLabel: 'Cancel' });
+    if (!itemAnswer) return;   // neither answer — stop; nothing torn down, the card untouched
+  }
+  const itemTo = workItemStatusFor(workItem, itemAnswer);
+  const taskLine = workItemTeardownLine(workItem, itemAnswer);
   const ok = await showConfirm(
-    `${x.task_id ? 'Mark done' : 'Decommission'} "${x.slug}"?` +
+    `${x.task_id ? 'Mark done' : 'Decommission'} "${x.slug}"?` + taskLine +
     (active ? `\n\nIts zee is still ${x.zee_status}${x.cli_active ? ' (really active)' : ''} — this kills the agent mid-task.\n` : '') +
     inUseText +
     atStake +
@@ -2305,12 +2517,20 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
       (heldLanding ? `  • ${heldLanding} landing held for approval\n` : '') +
       (openPr ? `  • ${openPr} open PR\n` : '') +
       (pendingShip ? `  • a production ship is ${pendingShip}\n` : '') +
+      (taskLine ? `${taskLine.trim()}\n` : '') +
       `\nProceeding is irreversible. To confirm, type: done`,
       { variant: 'danger', placeholder: 'type: done', okLabel: 'Confirm', title: 'Type to confirm' });
     if ((typed || '').trim().toLowerCase() !== 'done') { if (typed !== null) showAlert('Not confirmed — type "done" to proceed. Nothing was touched.'); return; }
   }
   try {
     const r = x.task_id ? await markDone(x.task_id, 'mark', active) : await reapXell(x.id, 'human-cleanup', active);
+    if (itemTo) {
+      try { await patchWorkItem(workItem.id, { status: itemTo, actor: 'human@console' }); }
+      catch (e) {
+        showAlert(`"${x.slug}" was retired, but its ${workItem.kind} “${workItem.title}” could NOT be set to ${itemTo}:\n\n`
+          + `${e?.message || e}\n\nSet it from its node in the honeycomb, or on the board.`, { variant: 'error' });
+      }
+    }
     // The xell is retired either way, but don't let a half-teardown pass as clean: if the folder
     // survived (something still holds it open — usually the zee's own session), say so.
     const orphan = r?.orphaned_worktree || r?.reap?.orphaned_worktree;
@@ -2338,7 +2558,7 @@ async function markXellDone(x, diff, onDone, ctx = {}) {
 // held landing / open PR, with the Approve/Reject buttons — inline right below the bar, so the
 // judgement is made next to its own commits without hunting for a card at the bottom of the page.
 function NeedsYouBar({ xells, links, landingByXell, prsFor, onJump, expandedId, onDecided, onDismiss, visible,
-                       prodBindByXell = {}, seedByXell = {}, doneSuggestByXell = {},
+                       prodBindByXell = {}, seedByXell = {}, doneSuggestByXell = {}, workItemForXell = () => null,
                        blockers = [], blockersProjectName = '', medicEmergency = [],
                        medicDismissals = [],
                        onDispatchMedic = null, onDismissMedicCall = null,
@@ -2492,7 +2712,7 @@ function NeedsYouBar({ xells, links, landingByXell, prsFor, onJump, expandedId, 
           {prs.map((r) => <PrCard key={r.id} req={r} onDone={onDecided} onDismiss={onDismiss} />)}
           {binds.map((r) => <ProdBindCard key={r.id} req={r} onDone={onDecided} />)}
           {seeds.map((r) => <SeedCard key={r.id} req={r} onDone={onDecided} />)}
-          {doneSugs.map((r) => <DoneSuggestionCard key={r.id} req={r} onDone={onDecided} />)}
+          {doneSugs.map((r) => <DoneSuggestionCard key={r.id} req={r} onDone={onDecided} workItem={workItemForXell(open.x.id)} />)}
           {open.tend > 0 && landings.length === 0 && prs.length === 0 && binds.length === 0
             && seeds.length === 0 && doneSugs.length === 0 && (
             <div className="ny-note">🖐 <b>{open.x.slug}</b> raised a <b>tend</b> — its zee asked for a human

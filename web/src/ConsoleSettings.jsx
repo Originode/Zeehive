@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { getTermEngine, setTermEngine, TERM_ENGINES, onTermEngineChange } from './termPref.js';
+import { getTermEngine, setTermEngine, TERM_ENGINES, onTermEngineChange, isMobileTerm } from './termPref.js';
 
 // Console-wide preferences that live in the browser (localStorage), not the fleet.
 // Today: which terminal engine powers the in-browser shells (xterm.js vs wterm).
@@ -53,6 +53,12 @@ export default function ConsoleSettings({ onClose }) {
               </span>
             </label>
           </div>
+          {/* A phone always opens wterm (termPref.isMobileTerm): its DOM text is what a long-press can
+              select and copy. Say so, so a radio that does not "stick" on a phone is not a mystery. */}
+          {isMobileTerm() && (
+            <p className="cs-help" data-testid="term-engine-mobile">On this phone terminals always open in wterm, so
+              long-press selects text you can copy and paste.</p>
+          )}
           {/* Keep the allowed set honest if a future engine is added without a radio. */}
           {!TERM_ENGINES.includes(engine) && (
             <p className="cs-help warn">Unknown engine “{engine}” — falling back to xterm on next open.</p>

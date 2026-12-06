@@ -1,6 +1,13 @@
 // THE ALWAYS-VISIBLE PUBLIC-REACHABILITY INDICATOR — "can the world actually reach production,
 // and is what answers really ours?" in the console status line, beside the mesh chip.
 //
+// NOT the same question as TunnelStatus.jsx, and the live case is why both exist. That chip asks
+// "is cloudflared running and connected to Cloudflare's edge?" (docker inspect + its Registered
+// connection lines) — and on 2026-09-24 it correctly said ONLINE while the site could not be
+// reached at all. This chip asks the question from the other side of the internet: does the
+// hostname resolve, does anything answer, and is what answers OUR BUILD? Online-but-unreachable is
+// the normal shape of a tunnel fault, so the two chips are complementary, never redundant.
+//
 // Project setup records a site's ingress (domains, the tunnel/proxy container, the origin URL).
 // That is CONFIG — until this chip it was never dialled, so the console could show a fully
 // configured Cloudflare tunnel while the hostname resolved to nothing. The live failure

@@ -6,7 +6,8 @@ import MessageComposer from './MessageComposer.jsx';
 import { baseUrl } from './api.js';
 import { mountTerm } from './termHost.js';
 import { restartXellCage } from './cage.js';
-import { getTermEngine, getTermTheme, setTermTheme } from './termPref.js';
+import { getTermEngine, getTermTheme, setTermTheme, isMobileTerm } from './termPref.js';
+import { readSharedClip, onSharedClip } from './sharedClip.js';
 
 // A path-ish token a zee tends to "present" in the terminal: web/src/App.jsx, ./server/x.js,
 // /work/repo/…, package.json. Used to offer "show file" on a selection and to strip a pasted
@@ -38,14 +39,14 @@ const CTRL_PREFIX = '\u0000ZH';
 // ✱/⚒ chips (gated on `explorerZeeId` — a container shell has no feed to filter).
 // `xell` ({ id, slug }, cxell zees only) lights up 💬 talk — the composer that CONVERSES with the
 // zee whether or not it is mid-turn (see the talk block below).
-export function TerminalModal({ wsPath, title, prod = false, foot = null, explorerZeeId = null, explorerContainer = null, xell = null, onClose }) {
+export function TerminalModal({ wsPath, title, prod = false, foot = null, explorerZeeId = null, explorerContainer = null, xell = null, startFull = false, onClose }) {
   const holder = useRef(null);
   const termRef = useRef(null);   // termHost handle (xterm or wterm) — write/focus/getSelection/…
   const wsRef = useRef(null);
   const clipTaRef = useRef(null);
   const reqN = useRef(0);
   const [status, setStatus] = useState('connecting');
-  const [full, setFull] = useState(false);   // maximize the modal; the ResizeObserver refits + resizes the PTY
+  const [full, setFull] = useState(!!startFull);   // maximize the modal; the ResizeObserver refits + resizes the PTY
   const [showFx, setShowFx] = useState(false);       // file-explorer panel open?
   const [fxReq, setFxReq] = useState(null);          // { path, n } — a "show file" request into the explorer
   const [clip, setClip] = useState('');              // the IN-APP clipboard: last selection captured here
@@ -87,6 +88,15 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
   // lives in the page as real, selectable text — reliable even where the OS clipboard is blocked
   // (remote http origin, iframe). We ALSO mirror to the OS clipboard when that's allowed.
   const capture = (t) => { if (!t) return; setClip(t); setClipOpen(true); toOsClipboard(t); };
+
+  // THE SHARED CLIPBOARD (sharedClip.js): text the /m chat's 📋 buttons copied — in ANOTHER tab —
+  // lands in this tray live, ready for ⇥ paste → terminal. A clip already waiting when the terminal
+  // opens is loaded too (the usual order: copy in the chat, then tap ⛶), without popping the tray.
+  useEffect(() => {
+    const waiting = readSharedClip();
+    if (waiting && Date.now() - waiting.at < 10 * 60 * 1000) setClip((c) => c || waiting.text);
+    return onSharedClip((r) => { setClip(r.text); setClipOpen(true); setFlash('from chat'); setTimeout(() => setFlash(''), 1500); });
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -144,6 +154,9 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
           scrollback: 5000,
           onData: (d) => { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'i', d })); },
           onResize: () => sendResize(),
+          // A Shift+drag under tmux is a tmux selection (it scrolls past the screen edge); tmux
+          // hands the copied text back as OSC 52 and it lands in the 📋 tray like any selection.
+          onClipboard: (t) => capture(t),
         });
       } catch (err) {
         console.error('terminal engine failed to mount', err);
@@ -161,7 +174,9 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
       // CLIPBOARD. xterm paints to a canvas so a highlight is the engine's own selection (browser
       // copy has nothing to grab). wterm paints to the DOM so native selection works — but we still
       // mirror into the in-app tray, because the OS clipboard is unreachable on a remote http origin.
-      // Shift+drag under tmux mouse mode for both engines.
+      // Shift+drag under tmux mouse mode for both engines: termHost forwards it to tmux as a
+      // copy-mode drag, so holding the pointer at the top/bottom edge (or turning the wheel)
+      // scrolls the history and the selection grows with it — text longer than the screen.
       unsubSel = term.onSelectionChange((s) => capture(s));
       // xterm-only COPY shortcut (Ctrl+Shift+C / Cmd+C). PASTE is owned by termHost
       // (attachOwnedPaste — capture phase, once); do not add a KeyV/clipboard path here.
@@ -364,9 +379,11 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
                 <span className="tc-title">📋 clipboard{flash && <em className="tc-flash">{flash}</em>}</span>
                 <button className="fx-x" title="Hide" onClick={() => setClipOpen(false)}>✕</button>
               </div>
-              <textarea ref={clipTaRef} className="tc-text" value={clip} readOnly
-                        placeholder="Shift+drag in the terminal to capture text here…"
-                        onFocus={(e) => e.target.select()} />
+              {/* EDITABLE on purpose: on a phone, long-press → Paste into this box is the one way to get
+                  the device clipboard into the terminal (an xterm canvas offers no paste). */}
+              <textarea ref={clipTaRef} className="tc-text" value={clip}
+                        onChange={(e) => setClip(e.target.value)}
+                        placeholder="Shift+drag in the terminal to capture text here — or paste / type here, then ⇥ paste → terminal. The /m chat's 📋 buttons land here too." />
               <div className="tc-actions">
                 <button disabled={!clip} onClick={copyClipOut} title="Select the text and copy to the OS clipboard">⧉ copy</button>
                 <button disabled={!clip} onClick={pasteClipToTerm} title="Type this back into the terminal">⇥ paste → terminal</button>
@@ -387,7 +404,8 @@ export function TerminalModal({ wsPath, title, prod = false, foot = null, explor
 // `tmux new -A -s zee` inside the cxell — so this is the same interactive `claude` you'd get over
 // SSH, prompt by prompt, and disconnecting leaves the session running (tmux). The SSH line below
 // is that exact door for Claude Code desktop's "Add SSH host" — the deeplink IS the SSH connection.
-export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, onClose }) {
+// startFull: open already maximised — the /m full-screen terminal tab (MobileChat.jsx TerminalPage).
+export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, startFull = false, onClose }) {
   const [copied, setCopied] = useState(false);
 
   // ssh://zee@127.0.0.1:PORT → a copy-pasteable ssh command (external attach)
@@ -405,10 +423,18 @@ export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, onC
     <div className="zeeterm-foot">
       {/* Copy is non-obvious: tmux mouse mode owns a plain drag, so a browser selection needs Shift.
           Surface it so nobody has to guess (reported: "I can't copy text"). */}
-      <span className="pc kbd-hint" title="A plain drag goes to the app; Shift+drag makes a selection, captured into the 📋 clipboard tray">
-        <b>Shift+drag</b> → 📋 clipboard · click a <b>path</b> to open it · <b>✱ ⚒</b> filter the live feed
-        {' · '}<b>💬 talk</b> to it (works mid-turn)
-      </span>
+      {isMobileTerm() ? (
+        // A phone has no Shift and no wheel: wterm's DOM text answers the phone's own long-press
+        // selection, and termHost turns a swipe into scrolling (DOM history, else tmux).
+        <span className="pc kbd-hint" data-testid="term-mobile-hint">
+          <b>swipe</b> to scroll · <b>long-press</b> to select &amp; copy · <b>📋</b> to paste
+        </span>
+      ) : (
+        <span className="pc kbd-hint" title="Shift+drag selects, captured into the 📋 clipboard tray — hold the pointer at the top/bottom edge, or turn the wheel, to scroll and keep selecting">
+          <b>Shift+drag</b> → 📋 clipboard (drag to the edge or wheel to scroll) · click a <b>path</b> to open it · <b>✱ ⚒</b> filter the live feed
+          {' · '}<b>💬 talk</b> to it (works mid-turn)
+        </span>
+      )}
       <input className="mono" readOnly value={sshCmd || ''} onFocus={(e) => e.target.select()} />
       <button type="button" onClick={copy}>{copied ? '✓ copied' : '⧉ copy'}</button>
     </div>
@@ -417,6 +443,7 @@ export default function ZeeTerminal({ zeeId, slug, viewerUrl, xellId = null, onC
   return <TerminalModal wsPath={`/api/zees/${zeeId}/terminal`} title={slug} foot={foot}
                         explorerZeeId={zeeId}
                         xell={xellId ? { id: xellId, slug } : null}
+                        startFull={startFull}
                         onClose={onClose} />;
 }
 
@@ -448,8 +475,8 @@ export function ContainerTerminal({ c, onClose }) {
     <div className="zeeterm-foot">
       {/* Same non-obvious-copy hint as the zee terminal: tmux/readline owns a plain drag, so a
           browser selection needs Shift — and it is captured into the 📋 clipboard tray. */}
-      <span className="pc kbd-hint" title="A plain drag goes to the app; Shift+drag makes a selection, captured into the 📋 clipboard tray">
-        <b>Shift+drag</b> → 📋 clipboard · click a <b>path</b> to open it in the explorer
+      <span className="pc kbd-hint" title="Shift+drag selects, captured into the 📋 clipboard tray — hold the pointer at the top/bottom edge, or turn the wheel, to scroll and keep selecting">
+        <b>Shift+drag</b> → 📋 clipboard (drag to the edge or wheel to scroll) · click a <b>path</b> to open it in the explorer
       </span>
       <input className="mono" readOnly value={dockerCmd || ''} onFocus={(e) => e.target.select()} />
       <button type="button" onClick={copy} title="Copy the docker exec command to reach this shell from your own machine">

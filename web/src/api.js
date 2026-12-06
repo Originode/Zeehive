@@ -957,9 +957,19 @@ export async function getUsbDevices(machineId, { register = false, projectId = n
 }
 // List the adb devices a machine can see (USB via its adb-host, else the host's network-connected
 // phones), each tagged net|usb and marked whether it's already registered for the project.
-export async function getAdbDevices(machineId, projectId = null) {
-  const r = await fetch(`/api/machines/${machineId}/adb-devices${projectId ? `?project=${encodeURIComponent(projectId)}` : ''}`);
+// `server` (host:port) scans a NAMED adb server over the adb protocol instead — the phone wizard's
+// "via shared adb server" scan (the operator's PC running the share script, or an adb-host).
+export async function getAdbDevices(machineId, projectId = null, server = null) {
+  const qs = new URLSearchParams();
+  if (projectId) qs.set('project', projectId);
+  if (server) qs.set('server', server);
+  const r = await fetch(`/api/machines/${machineId}/adb-devices${qs.size ? `?${qs}` : ''}`);
   return jsonOrThrow(r, 'list adb devices');
+}
+// The downloadable setup script (.bat/.sh) that turns the operator's PC into a shared adb server for
+// a machine — a plain <a download> target, the server sets the attachment headers.
+export function adbShareScriptUrl(machineId, os, port = 5037) {
+  return `/api/machines/${machineId}/adb-share-script?os=${encodeURIComponent(os)}&port=${encodeURIComponent(port)}`;
 }
 // Attach/detach XellCard's device-slot — the only callers of these wrappers — was deleted
 // (TKT-29-3AB6). The server routes they hit (/api/xells/:id/device) stay; the wrappers had no
@@ -1340,6 +1350,11 @@ export async function readCxellFile(zeeId, path) {
   return data;
 }
 
+// the explorer's ⤓ link — a plain URL, so the BROWSER streams the attachment to disk (no blob in memory)
+export const cxellDownloadUrl = (zeeId, path) => `/api/zees/${zeeId}/download?path=${encodeURIComponent(path)}`;
+export const containerDownloadUrl = (containerId, path) =>
+  `/api/containers/${containerId}/download?path=${encodeURIComponent(path)}`;
+
 // ── container file explorer: read-only view into a container's filesystem (rides the shell modal) ──
 export async function listContainerDir(containerId, path) {
   const qs = path ? `?path=${encodeURIComponent(path)}` : '';
@@ -1636,3 +1651,8 @@ export async function dismissDoneSuggestion(id, by = 'human@console') {
   return data;
 }
 
+// THE PROD CLOUDFLARE TUNNEL (lib/cloudflare-tunnel.js) — the status-line chip's read, and its ↻:
+// start / repair the tunnel now (the same step every ship runs).
+export const getTunnelStatus = (projectId, { fresh = false } = {}) =>
+  siteCall(`/api/projects/${projectId}/tunnel-status${fresh ? '?fresh=1' : ''}`, 'GET');
+export const startTunnel = (projectId) => siteCall(`/api/projects/${projectId}/tunnel-start`, 'POST');

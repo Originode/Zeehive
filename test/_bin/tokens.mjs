@@ -36,6 +36,7 @@ export const fakeTokens = {
   deepseek: () => `sk-${seed(28)}`,             // alnum, never 32 hex — the 2026-08-04 shape, fixed
   kimi: () => `kc${seed(24)}`,                  // kimi's shape: "20+ alnum, not sk-ant-"
   github: () => `github_pat_11${'A'.repeat(40)}`,   // fine-grained PAT, built at runtime (repeat())
+  expo: () => `ex${seed(38)}`,                  // expo access token: no vendor prefix; ours wants ≥20 alnum/_/-
   // classic PAT: `ghp_` + alnum. The lint scans for EXACTLY 36 chars, so a 24-char alnum tail
   // satisfies our `gh[opus]_` shape (20+) and can never trip the vendor scanner's fixed-length 36.
   githubClassic: () => `ghp_${seed(24)}`,

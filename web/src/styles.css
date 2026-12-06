@@ -55,6 +55,8 @@ body { margin: 0; background: var(--bg); color: var(--text); }
   color: var(--text); text-align: left; padding: 7px 8px; cursor: pointer; border-radius: 7px; min-width: 0; }
 .projpop-pick:hover { background: var(--panel2); }
 .projpop-pick .dot { color: var(--accent); font-size: 10px; }
+/* a sub-project row: ↳ before the name, indented under its parent (migration 263) */
+.projpop-pick .projpop-branch { color: var(--muted); font-size: 11px; margin-left: -2px; }
 .projpop-pick .pn { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .projpop-pick .pc { color: var(--muted); font-size: 11px; }
 /* "something is waiting on you in a project you are not looking at" — this page is per-project, so
@@ -335,6 +337,7 @@ body { margin: 0; background: var(--bg); color: var(--text); }
 .gh-btn:hover:not(:disabled) { color: var(--text); border-color: var(--accent); }
 .gh-btn:disabled { opacity: .45; cursor: not-allowed; }
 .gh-btn.busy { opacity: .6; }
+.gh-btn.blocked { opacity: .7; border-style: dashed; }
 .gh-out { color: var(--accent); text-decoration: none; font-size: 11px; padding: 2px 4px;
   display: inline-flex; align-items: center; }
 .gh-out.bad { color: var(--down); }
@@ -744,6 +747,11 @@ a.cbox:hover { border-color: var(--accent); }
    grey ones is scanned past — an inverse-video danger pill is not. It is always rendered, so a
    human never has to already suspect the mesh to learn it is gone; not-set-up stays quiet (that
    state is a decision, not a fault) and an unreadable status stays muted (never a false MESH DOWN). */
+.statusline .tunnel-status { font-size: 14px; }
+.statusline .tunnel-status.tunnel_ok { color: var(--up); }
+.statusline .tunnel-status.tunnel_warn, .statusline .tunnel-status.tunnel_unknown { color: var(--amber, #d4a017); }
+.statusline .tunnel-status.tunnel_down { color: var(--danger, #c44); font-weight: 600; }
+.statusline .tunnel-status .tunnel-start { margin-left: 4px; padding: 0 5px; font-size: 13px; line-height: 1.3; cursor: pointer; }
 .statusline .mesh-status { font-size: 14px; }
 .statusline .mesh-status.mesh_not_set_up { color: var(--muted); }
 .statusline .mesh-status.mesh_not_set_up:hover { color: var(--text); }
@@ -1234,6 +1242,20 @@ a.cbox:hover { border-color: var(--accent); }
 .mx-devactions button { font-size: 10px; background: var(--panel2); color: var(--text);
   border: 1px solid var(--line); border-radius: 5px; padding: 2px 6px; cursor: pointer; }
 .mx-devactions button:hover:not(:disabled) { border-color: #6fe39a; }
+/* ＋ phone wizard (a mx-wiz modal): the two "how" option cards, the script list, the scan result */
+.mx-wizopt { display: flex; gap: 10px; align-items: flex-start; padding: 11px 13px; margin-bottom: 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); cursor: pointer;
+  color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.mx-wizopt.on { border-color: var(--accent); color: var(--text); }
+.mx-wizopt input { margin-top: 3px; flex: none; }
+.mx-wizopt em { color: var(--up); font-style: normal; font-size: 11px; margin-left: 4px; }
+.mx-wizopt code, .mx-wizblurb code, .mx-wizhint code, .mx-wizstored code { font-family: var(--mono, monospace); font-size: 11.5px; }
+.mx-wizlist { margin: 0 0 12px 18px; padding: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.mx-wizlist code { font-family: var(--mono, monospace); font-size: 11.5px; }
+.mx-wiz a.mx-wizgen { text-decoration: none; }
+.mx-wiz .mx-adblist.mx-wizscan { font-size: 12.5px; gap: 6px; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--panel2); margin-top: 2px; }
+.mx-wiz .mx-adblist .mx-adbadd { font-size: 12px; padding: 3px 10px; }
 /* the `adb devices` listing under the panel — one row per device with a per-device register button */
 .mx-adblist { margin-top: 5px; display: flex; flex-direction: column; gap: 3px; font-size: 10px; }
 .mx-adberr { color: #ffb4a2; }
@@ -1294,6 +1316,14 @@ a.cbox:hover { border-color: var(--accent); }
 .term-head { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
   background: var(--panel2); border-bottom: 1px solid var(--line); }
 .term-title { font-family: 'Cascadia Code', monospace; font-size: 12px; color: var(--text); }
+/* A PHONE-WIDTH terminal (the /m full-screen terminal tab): the toolbar wraps onto its own rows
+   instead of running off the right edge, where ✕ / ⛶ / the feed chips could not be reached. */
+@media (max-width: 640px) {
+  .term-head { flex-wrap: wrap; gap: 6px; padding: 6px 8px; }
+  .term-head > span:last-child { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end;
+    margin-left: auto; max-width: 100%; }
+  .term-head .term-x { min-width: 40px; min-height: 40px; }
+}
 .term-x { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 14px; }
 .term-filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 10px; flex: 1; justify-content: flex-end; }
 .term-chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
@@ -1306,6 +1336,9 @@ a.cbox:hover { border-color: var(--accent); }
    viewport; the modal just grows to fill it. The fit addon's ResizeObserver refits the grid
    (and the cxell terminal re-sends the PTY size) on the toggle. */
 .term.full, .zeeterm.full { width: 100vw; height: 100vh; max-width: 100vw; max-height: 100vh; border-radius: 0; }
+/* a phone's 100vh includes the URL bar, which pushed the bottom rows (and the footer) off-screen;
+   the dynamic viewport is the part actually visible. Browsers without dvh keep the line above. */
+@supports (height: 100dvh) { .term.full, .zeeterm.full { height: 100dvh; max-height: 100dvh; } }
 .term-body { flex: 1; min-height: 0; position: relative; padding: 6px 8px; overflow: hidden; }
 .term-xterm { position: absolute; inset: 6px 8px; }
 .term-xterm .xterm, .term-xterm .xterm-viewport { height: 100%; }
@@ -1325,6 +1358,9 @@ a.cbox:hover { border-color: var(--accent); }
   overscroll-behavior: contain;
   box-sizing: border-box;
   background: var(--term-bg, #0b0e14);
+  /* a finger swipe is scrolled by termHost's touch handler (DOM history, else wheel steps to
+     tmux); a native pan would start before it could tell a swipe from a long-press select. */
+  touch-action: none;
 }
 .term-wterm-host.wterm.has-scrollback { overflow-y: auto !important; }
 .zeeterm-body.term-wterm-host {
@@ -2183,6 +2219,7 @@ a.cbox:hover { border-color: var(--accent); }
   border-radius: 7px; padding: 6px 20px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .dlg-ok:hover { filter: brightness(1.1); }
 .dlg-error .dlg-ok, .dlg-danger .dlg-ok { background: var(--down); border-color: var(--down); }
+.dlg-foot .dlg-ok.dlg-ok-secondary { background: transparent; color: var(--accent); }
 .dlg-cancel { background: var(--panel2); border: 1px solid var(--line); color: var(--muted);
   border-radius: 7px; padding: 6px 16px; font-size: 13px; cursor: pointer; }
 .dlg-cancel:hover { color: var(--text); border-color: var(--accent); }
@@ -2221,6 +2258,36 @@ a.cbox:hover { border-color: var(--accent); }
 .hive-crumbs .hive-crumb:hover { color: #e6ebf2; border-color: #7f95c2; }
 .hive-crumbs .hive-crumb.on { color: #dce4f2; border-color: #7f95c2; background: rgba(31, 40, 58, 0.92); }
 .hive-crumbs .hive-crumb-sep { color: #5a6579; font-size: 11px; pointer-events: none; }
+/* XELL SEARCH — the 🔍 chip and the keyword box it opens, in the crumb strip's chip language */
+.hive-crumbs .hive-search-btn { margin-left: 4px; padding: 3px 8px; }
+.hive-crumbs .hive-xells-only { margin-top: 2px; }
+.hive-crumbs .hive-xells-only.on { color: #1a1205; background: #f5b942; border-color: #f5b942; }
+.hive-crumbs .hive-crumbs-break { flex-basis: 100%; height: 0; }
+/* the CURRENT node's verbs (assign zee · mark done · cancel), right after its crumb */
+.hive-crumbs .hive-node-acts { display: inline-flex; gap: 4px; margin-left: 8px; }
+.hive-crumbs .hive-node-act { color: #9fd3a8; border-color: #2f5a3a; }
+.hive-crumbs .hive-node-act:hover { color: #e6f5e9; border-color: #5fae73; }
+.hive-crumbs .hive-node-act.danger { color: #e7a1a1; border-color: #5a2f2f; }
+.hive-crumbs .hive-node-act.danger:hover { color: #fbe3e3; border-color: #c25b5b; }
+.hive-crumbs .hive-search {
+  pointer-events: auto; margin-left: 4px;
+  display: inline-flex; align-items: center; gap: 4px;
+  background: rgba(31, 40, 58, 0.92); border: 1px solid #7f95c2; border-radius: 12px;
+  padding: 1px 4px 1px 8px; font: 600 11px 'Segoe UI', sans-serif; color: #dce4f2;
+}
+.hive-crumbs .hive-search.none { border-color: #c2687f; }
+.hive-crumbs .hive-search-ico { font-size: 10px; opacity: 0.8; }
+.hive-crumbs .hive-search-input {
+  background: transparent; border: 0; outline: 0; color: #e6ebf2;
+  font: 600 11px 'Segoe UI', sans-serif; width: 180px; padding: 2px 0;
+}
+.hive-crumbs .hive-search-input::-webkit-search-cancel-button { display: none; }
+.hive-crumbs .hive-search-count { color: #8b97a8; white-space: nowrap; }
+.hive-crumbs .hive-search.none .hive-search-count { color: #e08a9e; }
+.hive-crumbs .hive-search-clear {
+  background: transparent; border: 0; color: #8b97a8; cursor: pointer; font-size: 11px; padding: 0 4px;
+}
+.hive-crumbs .hive-search-clear:hover { color: #e6ebf2; }
 /* ── the pane's VIEW SELECTOR (honeycomb · tickets · reflections · board · timeline) ───────────
    Top-RIGHT, opposite the breadcrumb and in the same chip language, floating over the pane so the
    honeycomb canvas (absolute, inset 0) keeps every pixel it had. A work view fills the same pane
@@ -2599,6 +2666,11 @@ a.cbox:hover { border-color: var(--accent); }
   background: none; border: 0; color: var(--text); cursor: pointer; padding: 3px 10px;
   font-family: 'Cascadia Code', monospace; font-size: 12px; }
 .fx-row:hover { background: rgba(255,255,255,.05); }
+.fx-item { display: flex; align-items: center; }
+.fx-item .fx-row { flex: 1; min-width: 0; }
+.fx-dl { color: var(--muted); text-decoration: none; padding: 0 8px; font-size: 13px; opacity: .45; }
+.fx-item:hover .fx-dl { opacity: 1; }
+.fx-dl:hover { color: var(--accent); }
 .fx-ic { color: var(--muted); width: 12px; text-align: center; }
 .fx-dir .fx-nm { color: #79c0ff; }
 .fx-nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3852,8 +3924,57 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-list { display: flex; flex-direction: column; flex: 1; padding: 0 12px calc(16px + env(safe-area-inset-bottom)); }
 
 /* header */
-.mob-top { display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 14px 2px 10px; position: sticky; top: 0; z-index: 5; background: var(--bg); }
+.mob-top { display: flex; flex-direction: column; gap: 8px; position: sticky; top: 0; z-index: 5;
+  background: var(--bg); margin: 0 -12px; padding: calc(12px + env(safe-area-inset-top)) 14px 8px;
+  border-bottom: 1px solid var(--line); }
+.mob-top-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mob-top-r { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.mob-icon-btn { background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+  border-radius: 10px; width: 36px; height: 36px; font-size: 17px; cursor: pointer; line-height: 1; }
+.mob-icon-btn:active { border-color: var(--accent); }
+.mob-term-full { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.mob-btn-big { display: block; text-align: center; text-decoration: none; padding: 14px 16px; font-size: 15px; }
+.mob-termpage { align-items: center; justify-content: center; padding: 16px; }
+/* the full-screen terminal tab on a phone: the maximised modal follows the dynamic viewport */
+html.mob-page .zeeterm.full { height: 100dvh; max-height: 100dvh; }
+.mob-console-link { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.mob-menu-console { text-decoration: none; color: var(--accent); }
+@media (max-width: 380px) { .mob-new-lbl { display: none; } }
+.mob-icon-btn.spin { animation: mob-spin .8s linear infinite; }
+@keyframes mob-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .mob-icon-btn.spin { animation: none; opacity: .6; } }
+
+/* search bar — the list's (sticky, under the title) and the chat's find box share it */
+.mob-search { display: flex; align-items: center; gap: 6px; background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 12px; padding: 0 4px 0 10px; min-height: 40px; }
+.mob-search:focus-within { border-color: var(--accent); }
+.mob-search-ic { font-size: 13px; opacity: .7; }
+.mob-search-in { flex: 1; min-width: 0; background: none; border: none; color: var(--text);
+  font-size: 16px; /* 16px: iOS zooms the page on focus below this */ font-family: inherit; padding: 9px 0; }
+.mob-search-in:focus { outline: none; }
+.mob-search-in::-webkit-search-cancel-button { display: none; }
+.mob-search-clear { background: none; border: none; color: var(--muted); font-size: 14px;
+  width: 32px; height: 32px; cursor: pointer; border-radius: 8px; flex-shrink: 0; }
+.mob-search-sm { flex: 1; min-height: 34px; }
+.mob-search-sm .mob-search-in { padding: 6px 0; }
+
+/* filter chips + sort — one horizontally scrollable row, never wraps on a narrow phone */
+.mob-chips { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  -webkit-overflow-scrolling: touch; }
+.mob-chips::-webkit-scrollbar { display: none; }
+.mob-chip { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; white-space: nowrap;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--muted); border-radius: 999px;
+  padding: 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.mob-chip.on { color: var(--accent); border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel2)); }
+.mob-chip.hot:not(.on) { color: #f2c518; border-color: color-mix(in srgb, #f2c518 45%, var(--line)); }
+.mob-chip-n { font-size: 11px; background: color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 999px; padding: 0 6px; min-width: 18px; text-align: center; }
+.mob-sort { flex-shrink: 0; appearance: none; -webkit-appearance: none;
+  background: var(--panel2); color: var(--muted); border: 1px solid var(--line); border-radius: 999px;
+  padding: 6px 24px 6px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='6'%3E%3Cpath d='M1 1l3 3 3-3' stroke='%238b97a8' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center; }
 .mob-top-l { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .mob-logo { font-size: 22px; color: var(--accent); }
 .mob-top-txt { min-width: 0; }
@@ -3875,7 +3996,7 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-prompt { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
   padding: 10px; margin: 4px 0 8px; display: flex; flex-direction: column; gap: 8px; }
 .mob-prompt-ta { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
-  border-radius: 8px; padding: 9px 10px; font-size: 14px; font-family: inherit; resize: vertical; }
+  border-radius: 8px; padding: 9px 10px; font-size: 16px; font-family: inherit; resize: vertical; }
 .mob-prompt-ta:focus { outline: none; border-color: var(--accent); }
 .mob-prompt-actions { display: flex; justify-content: flex-end; }
 .mob-btn { background: var(--accent); color: #fff; border: none; border-radius: 8px;
@@ -3884,7 +4005,11 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
 
 /* status / notices */
-.mob-count { color: var(--muted); font-size: 12px; padding: 2px 4px 8px; }
+.mob-count { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  color: var(--muted); font-size: 12px; padding: 8px 2px 8px 4px; }
+.mob-count-txt { min-width: 0; }
+.mob-ago { opacity: .75; white-space: nowrap; }
+.mob-empty-btn { margin-top: 12px; }
 .mob-notice { background: color-mix(in srgb, var(--up) 12%, var(--panel)); color: var(--text);
   border: 1px solid color-mix(in srgb, var(--up) 40%, var(--line)); border-radius: 8px;
   padding: 8px 10px; font-size: 13px; margin: 2px 0 8px; cursor: pointer; }
@@ -3898,8 +4023,9 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 /* xell boxes */
 .mob-boxes { display: flex; flex-direction: column; gap: 8px; }
 .mob-box { display: flex; flex-direction: column; gap: 4px; text-align: left; width: 100%;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
-  padding: 11px 12px; color: var(--text); cursor: pointer; font: inherit; }
+  background: var(--panel); border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px;
+  padding: 11px 12px; color: var(--text); cursor: pointer; font: inherit;
+  -webkit-tap-highlight-color: transparent; }
 .mob-box:active { border-color: var(--accent); background: var(--panel2); }
 .mob-box-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .mob-box-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis;
@@ -3914,9 +4040,16 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-box-meta { white-space: nowrap; }
 
 /* detail header */
-.mob-detail { display: flex; flex-direction: column; flex: 1; width: 100%; min-height: 100vh; min-height: 100dvh; }
-.mob-dtop { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px;
-  border-bottom: 1px solid var(--line); }
+/* The detail screen is EXACTLY the viewport tall: header + tabs stay put and only the activity
+   list / the message list scroll, so the composer is always on screen (it used to sit at the end
+   of a page that grew with the conversation). */
+/* flex: none, NOT flex: 1 — inside .mob (min-height only, no definite height) a 0% flex-basis is
+   resolved as CONTENT, so a long conversation grew the screen to thousands of px and pushed the
+   composer below the bottom of the phone. A fixed basis makes height: 100dvh actually hold. */
+.mob-detail { display: flex; flex-direction: column; flex: none; width: 100%;
+  height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.mob-dtop { display: flex; align-items: center; gap: 8px;
+  padding: calc(12px + env(safe-area-inset-top)) 10px 8px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
 .mob-back { background: none; border: none; color: var(--text); font-size: 22px; cursor: pointer;
   padding: 4px 8px 4px 2px; }
 .mob-dtop-mid { flex: 1; min-width: 0; }
@@ -3931,14 +4064,17 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-menu-btn { font-size: 20px; line-height: 1; }
 
 /* tabs */
-.mob-tabs { display: flex; gap: 4px; padding: 8px 10px 4px; }
+.mob-tabs { display: flex; gap: 4px; padding: 8px 10px 4px; flex-shrink: 0; }
+.mob-tab-n { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px;
+  background: color-mix(in srgb, currentColor 14%, transparent); }
 .mob-tab { flex: 1; background: none; border: 1px solid var(--line); color: var(--muted);
   padding: 7px 0; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .mob-tab.on { color: var(--accent); border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--panel2)); }
 
 /* observability (activity) */
-.mob-obs { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 16px; overflow-y: auto; }
+.mob-obs { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0;
+  padding: 8px 10px calc(16px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; }
 .mob-turn { border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
   overflow: hidden; }
 .mob-turn.open { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
@@ -3966,9 +4102,61 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
   padding: 0 4px; font-size: 11px; color: var(--muted); word-break: break-all; }
 
 /* chat */
-.mob-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.mob-msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
-  padding: 10px 12px; }
+.mob-chat { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; }
+/* 📋 copy — small, but a real tap target, tucked into each bubble's meta line */
+.mob-copy { background: none; border: none; color: inherit; opacity: .8; font-size: 13px; cursor: pointer;
+  padding: 2px 4px; margin-left: 6px; min-width: 28px; min-height: 24px; vertical-align: middle; }
+.mob-copy:active { opacity: 1; transform: scale(.92); }
+.mob-chip-copyall { margin-left: auto; }
+.mob-copied { margin: 2px 10px 4px; padding: 7px 10px; border-radius: 8px; font-size: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.mob-copied a { color: var(--accent); font-weight: 700; }
+/* what the LAST send actually did (typed / queued / resumed) — the server's own verdict */
+.mob-delivery { font-size: 12px; line-height: 1.4; padding: 6px 10px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); }
+.mob-delivery.ok { border-color: color-mix(in srgb, var(--up) 40%, var(--line)); }
+.mob-delivery.wait { border-color: color-mix(in srgb, #e0a53b 50%, var(--line)); color: var(--text); }
+/* LAND / SHIP REQUESTS (MobileRequests.jsx) */
+.mob-reqs { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 2px; }
+.mob-reqs.compact { margin: 8px 10px 0; flex-shrink: 0; max-height: 45vh; max-height: 45dvh; overflow-y: auto; }
+.mob-reqs-title { font-size: 13px; font-weight: 700; color: #f2c518; padding: 0 2px; }
+.mob-req { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--muted);
+  border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
+.mob-req.land.decide { border-left-color: #e5554e; }
+.mob-req.ship.decide { border-left-color: #ef5a3c; }
+.mob-req.st-shipped { border-left-color: var(--up); }
+.mob-req.st-failed { border-left-color: var(--down); }
+.mob-req-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mob-req-kind { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; }
+.mob-req-who { font-weight: 700; font-size: 14px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mob-req-status { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.mob-req-status.st-pending { color: #f2c518; border-color: color-mix(in srgb, #f2c518 45%, var(--line)); }
+.mob-req-status.st-shipped { color: var(--up); }
+.mob-req-status.st-failed { color: var(--down); }
+.mob-req-line { font-size: 13px; color: var(--text); word-break: break-word; }
+.mob-req-line code, .mob-req-commits code { font-size: 12px; background: var(--panel2); border-radius: 4px; padding: 0 4px; }
+.mob-req-when { color: var(--muted); font-size: 12px; }
+.mob-req-reason { font-size: 13px; color: var(--muted); line-height: 1.4; word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.mob-req-meta { font-size: 12px; color: var(--muted); }
+.mob-req-review.ok { color: var(--up); }
+.mob-req-review.warn { color: #e0a53b; }
+.mob-req-more { align-self: flex-start; background: none; border: none; color: var(--accent); font-size: 12px;
+  font-weight: 600; padding: 4px 0; cursor: pointer; }
+.mob-reqs-done { padding-left: 2px; }
+.mob-req-commits { margin: 0; padding-left: 16px; font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+.mob-req-actions { display: flex; gap: 8px; margin-top: 4px; }
+.mob-req-actions .mob-btn { flex: 1; min-height: 44px; font-size: 14px; }
+.mob-req-approve { background: var(--up); color: #0d1017; }
+.mob-req-reject { color: var(--down); }
+.mob-chat-bar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; flex-shrink: 0; }
+.mob-find-count { padding: 0 14px; }
+.mob-msgs { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex;
+  flex-direction: column; gap: 6px; padding: 10px 12px; }
+.mob-jump { position: absolute; left: 50%; transform: translateX(-50%); bottom: 72px; z-index: 3;
+  background: var(--accent); color: #fff; border: none; border-radius: 999px; padding: 7px 14px;
+  font-size: 12px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
 .mob-msg { display: flex; }
 .mob-msg.mine { justify-content: flex-end; }
 .mob-msg.theirs { justify-content: flex-start; }
@@ -3996,14 +4184,14 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 
 /* composer */
 .mob-composer { border-top: 1px solid var(--line); padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
-  background: var(--bg); display: flex; flex-direction: column; gap: 6px; }
+  background: var(--bg); display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
 .mob-composer-row { display: flex; align-items: flex-end; gap: 8px; }
 .mob-in { flex: 1; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
-  border-radius: 18px; padding: 9px 13px; font-size: 14px; font-family: inherit; resize: none;
-  max-height: 100px; }
+  border-radius: 22px; padding: 11px 15px; font-size: 16px; font-family: inherit; resize: none;
+  line-height: 1.35; min-height: 46px; max-height: 160px; overflow-y: auto; }
 .mob-in:focus { outline: none; border-color: var(--accent); }
 .mob-send { background: var(--accent); color: #fff; border: none; border-radius: 50%;
-  width: 36px; height: 36px; font-size: 15px; cursor: pointer; flex-shrink: 0; }
+  width: 46px; height: 46px; font-size: 18px; cursor: pointer; flex-shrink: 0; }
 .mob-send:disabled { opacity: .45; cursor: not-allowed; }
 
 /* terminal sheet */
@@ -4011,7 +4199,17 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
   display: flex; align-items: flex-end; justify-content: center; }
 .mob-sheet { width: 100%; max-width: none; background: var(--panel); border-top: 1px solid var(--line);
   border-radius: 16px 16px 0 0; padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
-  display: flex; flex-direction: column; gap: 10px; }
+  display: flex; flex-direction: column; gap: 10px; max-height: 85vh; max-height: 85dvh; overflow-y: auto;
+  animation: mob-sheet-up .18s ease-out; }
+@keyframes mob-sheet-up { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .mob-sheet { animation: none; } }
+/* keyboard focus is visible on /m (a touch tap does not trigger :focus-visible) */
+.mob button:focus-visible, .mob select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a landscape phone / tablet at /m: still edge-to-edge (no width cap — see the header note), but
+   the boxes flow into as many columns as fit instead of one 1200px-wide row each */
+@media (min-width: 720px) {
+  .mob-boxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 8px; }
+}
 .mob-sheet-title { font-weight: 700; font-size: 15px; }
 .mob-sheet-body { display: flex; flex-direction: column; gap: 8px; }
 .mob-sheet-hint { color: var(--muted); font-size: 12px; margin: 0; line-height: 1.5; }
@@ -4041,3 +4239,11 @@ html.mob-page body { margin: 0; overflow-x: hidden; -webkit-text-size-adjust: 10
 .mob-directive-text { font-size: 14px; line-height: 1.55; color: var(--text);
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
   white-space: pre-wrap; word-break: break-word; max-height: 40vh; overflow-y: auto; }
+
+/* XellLink — a xell name on a gate card that focuses the xell (XellLink.jsx). Reads as the bold
+   name it replaced, plus an underline on hover so it is discoverably clickable. */
+.xell-link {
+  background: none; border: 0; padding: 0; margin: 0; font: inherit; font-weight: 700;
+  color: inherit; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px;
+}
+.xell-link:hover, .xell-link:focus-visible { text-decoration: underline solid; color: #f5b942; outline: none; }

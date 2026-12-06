@@ -49,6 +49,49 @@ const LIVE_ZEE = ['spawning', 'online', 'working', 'idle'];
 export const GIT_BEHAVIORS = ['submodule', 'subtree', 'main_repo'];
 export const isValidGitBehavior = (b) => b === null || b === undefined || GIT_BEHAVIORS.includes(b);
 
+// ── sub-projects: the persisted parent link (migration 263) ───────────────────
+// A project may name a PARENT project; the child keeps its own plan/work-node tree (see the
+// migration header for why the trees are not grafted). Nesting is any depth. The rules — never
+// your own parent, never a loop, and git_behavior exactly when there IS a parent — are refused
+// here with a sentence BEFORE postgres sees the row (the DB enforces the same rules as a backstop:
+// 263's CHECKs, trigger and ON DELETE RESTRICT).
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function normalizeParentId(v) {
+  if (v === undefined || v === null) return null;
+  const s = String(v).trim();
+  if (!s) return null;
+  if (!UUID_RE.test(s)) throw new Error(`parent_project_id must be a project id (got "${s}")`);
+  return s;
+}
+// True when `ancestorId` is `startId` or is reachable by walking parent_project_id up from it —
+// i.e. pointing a project's parent at `startId` would close a loop. The hop cap terminates a
+// pre-existing loop (a direct-SQL one the trigger would now refuse) instead of spinning.
+async function parentChainHas(db, startId, ancestorId) {
+  let cur = startId, hops = 0;
+  const seen = new Set();
+  while (cur) {
+    if (cur === ancestorId) return true;
+    if (seen.has(cur) || ++hops > 1000) return true;
+    seen.add(cur);
+    const row = await db.one(`SELECT parent_project_id FROM project WHERE id=$1`, [cur]);
+    cur = row?.parent_project_id || null;
+  }
+  return false;
+}
+// The 232 pairing, stated once: a child must say how its repo joins the parent's git; a top-level
+// project has no parent git and carries NULL. The refusal says which half was missing — the caller
+// (create or update, on the RESULTING row) has already established the pair either way.
+function assertParentPairing(parentId, gitBehavior) {
+  if (parentId && !gitBehavior) {
+    throw new Error('a sub-project needs git_behavior (submodule, subtree or main_repo) — '
+      + 'how does its repo join the parent\'s git?');
+  }
+  if (!parentId && gitBehavior) {
+    throw new Error('git_behavior is only for a sub-project — this project has no parent project, '
+      + 'so git_behavior must be left unset');
+  }
+}
+
 // The application database's identity — a PROJECT fact (spec Appendix A). The global
 // PROD_DB_NAME/PROD_DB_USER env vars are last-resort fallback only: they cannot be right
 // for two projects at once.
@@ -94,6 +137,15 @@ export async function createProject(body) {
   if (gitBehavior && !GIT_BEHAVIORS.includes(gitBehavior)) {
     throw new Error('git_behavior must be submodule, subtree or main_repo');
   }
+  // A SUB-PROJECT names its parent (migration 263). The parent must exist, and the pairing above
+  // is enforced on the pair as a whole — refusing here means a bad request never reaches the
+  // INSERT (the DB checks are the backstop, not the first line of defence).
+  const parentProjectId = normalizeParentId(body.parent_project_id);
+  if (parentProjectId) {
+    const parent = await one(`SELECT id, name FROM project WHERE id = $1`, [parentProjectId]);
+    if (!parent) throw new Error(`parent project ${parentProjectId} does not exist`);
+  }
+  assertParentPairing(parentProjectId, gitBehavior);
 
   const mainBranch = (body.main_branch || 'main').trim();
   const clash = await one(`SELECT id FROM project WHERE name = $1`, [name]);
@@ -120,10 +172,11 @@ export async function createProject(body) {
       `INSERT INTO project (name, repo_root, main_branch, docker_ctx_dev, docker_ctx_prod,
           dev_host_ip, prod_host_ip, compose_dev, compose_spinoff, compose_prod, env_file,
           port_server_base, port_web_base, port_slot_mod,
-          db_name, db_user, manifest, manifest_hash, manifest_at, remote_url, git_behavior)
+          db_name, db_user, manifest, manifest_hash, manifest_at, remote_url, git_behavior,
+          parent_project_id)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
           COALESCE($12,3100), COALESCE($13,5200), COALESCE($14,90),
-          $15,$16,$17,$18, CASE WHEN $17::jsonb IS NULL THEN NULL ELSE now() END, $19,$20)
+          $15,$16,$17,$18, CASE WHEN $17::jsonb IS NULL THEN NULL ELSE now() END, $19,$20,$21)
        RETURNING *`,
       [name, repoRoot, mainBranch,
        body.docker_ctx_dev || null, body.docker_ctx_prod || null,
@@ -140,7 +193,8 @@ export async function createProject(body) {
        mf.found ? JSON.stringify(mf.manifest) : null,
        mf.found ? mf.hash : null,
        (body.remote_url || '').trim() || null,
-       gitBehavior]);
+       gitBehavior,
+       parentProjectId]);
 
     // Record the xource's head AT ONBOARDING. This is the baseline the rollback tripwire
     // reads: a remote that later moves BACKWARD (force-push, restored-from-stale-backup)
@@ -182,6 +236,12 @@ export async function createProject(body) {
     // (stable_key='project:<project_id>') is created in the same transaction. The 058 trigger
     // has already made the root work_item by now; syncProjectNode materialises the plan,
     // plan_version, the project node and the root work_item node under it.
+    //
+    // A SUB-project (parent_project_id, 263) gets its OWN tree here — deliberately NOT grafted
+    // under the parent's: a work_node belongs to ONE plan_version, and 166 + 191 require exactly
+    // one parentless project node per version, so the child could not hang under the parent's node
+    // without breaking that invariant. The relation between the PROJECTS lives on the project row;
+    // each project's workflow tree stays its own.
     await syncProjectNode(dbRunner(client), project.id);
 
     await client.query('COMMIT');
@@ -930,6 +990,7 @@ const PATCHABLE = [
   'auto_dispatch_medic',                      // …and the medic policy (255): dispatch a raised call with no human click
   'remote_url', // inbound-only fetch source (migration 032) — re-pointing it is safe, unlike repo_root
   'git_behavior', // how a NESTED project's repo joins its parent's git (submodule/subtree/main_repo)
+  'parent_project_id', // the sub-project link (migration 263) — re-parenting is allowed; a loop is not
 ];
 
 export async function updateProject(id, body = {}) {
@@ -937,6 +998,29 @@ export async function updateProject(id, body = {}) {
     const db = dbRunner(client);
     const project = await db.one(`SELECT * FROM project WHERE id = $1`, [id]);
     if (!project) throw new Error('project not found');
+
+    // SUB-PROJECT LINK (263) — validated on the RESULTING row: the parent (and the git_behavior
+    // pairing) may be set in one patch or spread over two, and only the end state is what the
+    // database will hold. Refuse the end state, not the individual field.
+    const touchesParent = body.parent_project_id !== undefined;
+    const touchesGit = body.git_behavior !== undefined;
+    if (touchesParent || touchesGit) {
+      const nextParent = touchesParent ? normalizeParentId(body.parent_project_id) : (project.parent_project_id || null);
+      const nextGit = touchesGit
+        ? (typeof body.git_behavior === 'string' ? (body.git_behavior.trim() || null) : body.git_behavior)
+        : (project.git_behavior || null);
+      if (nextParent && nextParent === id) {
+        throw new Error('a project cannot be its own parent');
+      }
+      if (nextParent && nextParent !== project.parent_project_id) {
+        const parent = await db.one(`SELECT id, name FROM project WHERE id = $1`, [nextParent]);
+        if (!parent) throw new Error(`parent project ${nextParent} does not exist`);
+        if (await parentChainHas(db, nextParent, id)) {
+          throw new Error(`"${project.name}" is an ancestor of that parent — the link would make a loop`);
+        }
+      }
+      assertParentPairing(nextParent, nextGit);
+    }
 
     const sets = [], vals = [id];
     for (const f of PATCHABLE) {
@@ -971,9 +1055,22 @@ export async function updateProject(id, body = {}) {
 // Remove a project. Refused while any of its zees is live (unless force) — you don't want
 // to yank the environment out from under a working session. The DELETE cascades to the
 // project's xource / xells / containers / pool_config / tasks (all FK ON DELETE CASCADE).
+//
+// SUB-PROJECTS (263): a project with children is REFUSED, always — force does not override it.
+// Force is about live zees ("I know what I'm doing, tear this down"), never about silently
+// cascading a family: deleting a parent would take every sub-project's xells and config with it,
+// and "the parent's tree disappeared" is not something force should be able to mean by accident.
+// The child's own FK is ON DELETE RESTRICT, so the database would refuse too.
 export async function deleteProject(id, force = false) {
   const project = await one(`SELECT id, name FROM project WHERE id = $1`, [id]);
   if (!project) throw new Error('project not found');
+
+  const kids = await one(
+    `SELECT count(*)::int AS n FROM project WHERE parent_project_id = $1`, [id]);
+  if (kids.n > 0) {
+    throw new Error(`"${project.name}" has ${kids.n} sub-project${kids.n === 1 ? '' : 's'} — `
+      + 'remove or re-parent them first (a parent is never deleted out from under its children)');
+  }
 
   const count = await one(`SELECT count(*) FROM project`);
   if (Number(count.count) <= 1) throw new Error('cannot remove the only project');

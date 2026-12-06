@@ -13,7 +13,7 @@
 // cxell is unreachable.
 import { one } from '../db/pool.js';
 import { logline } from '../lib/logbus.js';
-import { cxellName, nudgeCxellZee, sendKeysToCxellZee, writeFileIntoCxell,
+import { cxellName, nudgeCxellZee, sendKeysToCxellZee, writeFileIntoCxell, cxellPaneWatched,
          refreshCxellOriginMain } from '../lib/cxell.js';
 import { invalidateCrewDiff } from '../lib/managers.js';
 import { adapterFor, usageFrom, resultFrom } from '../lib/cxell-runtimes.js';
@@ -25,7 +25,7 @@ import { predecessorActionDigest } from '../lib/predecessor-digest.js';
 // is the TURN LOCK half of the same module: a resume must CLAIM the turn atomically (refusing if one
 // is already in flight) instead of blindly marking 'working' over a live session (TKT-114-B).
 import { markZeeTurn, claimZeeTurn } from '../lib/turn-record.js';
-import { startTurn, endTurn, lastAssistantText, turnBudgetWarningMessage } from '../lib/turn-ledger.js';
+import { startTurn, endTurn, lastAssistantText, turnBudgetWarningMessage, recordTurnOutput } from '../lib/turn-ledger.js';
 import { tokenForSpawn, scrubSecrets } from '../lib/provider-tokens.js';
 import { setTend } from '../lib/status.js';
 import { broadcast } from '../lib/events.js';
@@ -604,7 +604,7 @@ export async function sendMessageToXell(xellId, { text = '', attachments = [], b
     // rather than guessing, and here that only means "cannot resume" — the keystroke path still runs.
     let adapter = null;
     try { adapter = zee ? adapterFor(zee.runtime_key) : null; } catch { /* unknown runtime → no resume */ }
-    const verdict = decideMessageDelivery({
+    const facts = {
       present: !!zee,
       status: zee?.status,
       viewerKind: zee?.viewer_kind,
@@ -612,11 +612,19 @@ export async function sendMessageToXell(xellId, { text = '', attachments = [], b
       xellStatus: zee?.xell_status,
       runtimeResumable: !!adapter?.resumable,
       sessionResumable: !!adapter && (!adapter.needsSid || !!zee?.claude_session_id),
-    });
+    };
+    let verdict = decideMessageDelivery(facts);
     if (verdict.delivery === 'none') return { sent: false, delivery: 'none', reason: verdict.reason };
 
     let sshPort;
     try { sshPort = Number(new URL(zee.viewer_url).port); } catch { /* handled below */ }
+    // A TERMINAL IS OPEN ON THIS ZEE: type into the session the human is watching instead of
+    // resuming a hidden second copy of it (zee-turn.js rule 6b). Asked only when the answer would
+    // otherwise be a resume, and only by the real queenzee — a nested one must not dial a real cage.
+    if (verdict.delivery === 'resumed' && mode === 'real' && sshPort
+        && await cxellPaneWatched({ sshPort, slug: zee.slug })) {
+      verdict = decideMessageDelivery({ ...facts, paneWatched: true });
+    }
     // Only the keystroke deliveries dial the cage's SSH door; a resume goes in over docker exec, so
     // a zee with no viewer port is no longer unreachable just because it cannot be typed at.
     if (!sshPort && verdict.delivery !== 'resumed') {
@@ -957,7 +965,11 @@ async function nudgeCxell(xellId, { by = 'human', prompt, why = 'nudge', log, on
         // parser could not find one — books zero rather than losing the row's other columns.
         const burn = usageFrom(r?.result);
         const tok = burn.input + burn.output + burn.cacheRead + burn.cacheWrite;
-        logline('nudge', `${zee.slug}: nudge session exited (code ${r?.code ?? '?'}, ${tok} tok, $${burn.cost})`);
+        logline('nudge', `${zee.slug}: nudge session exited (code ${r?.code ?? '?'}, ${tok} tok, ${burn.cost})`);
+        // The turn's own play-by-play — what the zee SAID — into the same feed a spawned turn writes
+        // live, so its answer reaches the captured conversation (the mobile chat). Best-effort.
+        await recordTurnOutput({ turnId: turn?.id, zeeId: zee.id, xellId, sessionId: zee.claude_session_id,
+                                 out: r?.out }).catch(() => 0);
         // A RESUMED TURN CAN DIE THE WAY A SPAWNED ONE DOES — and if nobody notices, the revive
         // ladder is a lie: it promises three attempts and then a human, and neither the second
         // attempt nor the human is reachable when attempt one's death is filed as 'end_turn'. The

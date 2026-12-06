@@ -5,6 +5,7 @@ import { isManagerXell, isRouterXell, crewLinks, relatedTo, focusIdOf, hexDim, r
 import { providerArtOf } from '../providerArt.js';
 import { harnessGear, drawGearLayer } from '../harnessGear.js';
 import { PLUS_MENU_OPTIONS, WORK_NODE_OPTIONS } from './plusMenu.js';
+import { isOpenWorkItem, workNodeMenuItems } from './workNode.js';
 
 // ── palette ───────────────────────────────────────────────────────────────────
 const COL = {
@@ -30,6 +31,10 @@ const QZ = { fill: '#20180a', stroke: '#e8b34b', text: '#f2c76b', line: '#e8b34b
 // SHIP arrows are the exception: they stay for the whole deploy (sticky), driven by fleet.shipping
 // status rather than this TTL — a 45-minute prod build must not go dark after 3.8 seconds.
 const QZ_LINE_MS = 3800;
+// How far a press may travel and still be a CLICK rather than a pan (canvas px, |dx|+|dy|). A mouse
+// is steady; a fingertip tap routinely drifts 5-10px between down and up.
+const MOUSE_TAP_SLOP = 4;
+const TOUCH_TAP_SLOP = 14;
 const QZ_LINE_MAX = 14;
 // The QUEENZEE node's brand mark — static asset next to the provider coins under public/.
 const QZ_LOGO = '/zeehive-logo.svg';
@@ -124,7 +129,15 @@ export { isManagerXell } from './crew.js';
 // already says. So a harness worn by managers ONLY earns no cell at all — it still travels in the
 // payload, because the manager hexagon needs its art.
 export const wearersOf = (h) => h?.wearer_ids || h?.consumer_ids || [];   // old payloads: wearers = consumers
-export const badgedHarnesses = (harnesses = []) => (harnesses || []).filter((h) => (h?.consumer_ids || []).length > 0);
+// …and on a NESTED level only the harnesses a xell ON THAT LEVEL consumes: the honeycomb draws one
+// level of the work-node tree, and a badge for a zee standing on another level is a cell (and a wire
+// junction) pointing at nothing you can see. `onLevelIds` = the ids of the xells this level draws;
+// omitted, every consumed harness is badged (the old, level-blind behaviour).
+export const badgedHarnesses = (harnesses = [], onLevelIds = null) => (harnesses || []).filter((h) => {
+  const consumers = h?.consumer_ids || [];
+  if (!consumers.length) return false;
+  return !onLevelIds || consumers.some((id) => onLevelIds.has(id));
+});
 
 // ── a manager and its CREW ───────────────────────────────────────────────────
 // The relation itself — who is crew, who is live, which xell the hive is focused on, and the DASH that
@@ -684,7 +697,11 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
                                     // dispatch composer, the manager variant, the work tracker, or a
                                     // new work node). kind ∈ 'prompt'|'manager'|'ticket'|'project'
                                     // |'activity'|'task'.
-                                    onPlusAction }) {
+                                    onPlusAction,
+                                    // ── a task/activity hexagon's right-click menu ───────────────
+                                    // onNodeAction(verb, item) — verb ∈ 'open'|'deploy'|'done'|'cancel'
+                                    // (hive/workNode.js#workNodeMenuItems); App owns every confirm.
+                                    onNodeAction }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const geomRef = useRef({ hexes: [], harnesses: [], flower: null, buttons: null, containers: null, plus: null });
@@ -706,6 +723,8 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
   const [ctxXell, setCtxXell] = useState(null);
   // ── the QUEENZEE node's right-click menu (DOM, like the xell one): {x,y} at the cursor ──
   const [ctxQueenzee, setCtxQueenzee] = useState(null);
+  // A vacant TASK/ACTIVITY hexagon's right-click menu ({ x, y, id }) — the node's own verbs.
+  const [ctxNode, setCtxNode] = useState(null);
   // ── the '+ hexagon' create menu (DOM, like the context menus): null closed | {x,y} open. The
   //    menu has a MAIN level (prompt/manager/ticket/work_node) and, under work_node, a SUB level
   //    (project/activity/task) — both are clickable DOM, never canvas-painted buttons. ──
@@ -1017,7 +1036,7 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     // The SHOW-HARNESS toggle hides them entirely: no cells are seated (so no grid space is taken),
     // no geometry is published (so no wire routes through one) and the hit-test list stays empty —
     // the whole view drops back to commit-dot → xell traces.
-    const badged = badgedHarnesses(harnesses);
+    const badged = badgedHarnesses(harnesses, new Set(list.filter((x) => !x.hex_kind).map((x) => x.id)));
     const harnessCells = [];
     if (showHarness && badged.length) {
       const cols = Math.max(1, lay.cols);
@@ -1343,12 +1362,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     // opened it; the browser fires contextmenu after pointerdown, so closing here would race it).
     // The + menu closes the same way; a click on the + hexagon itself reopens it in onPointerUp.
     if (ctxXell && e.button === 0) setCtxXell(null);
+    if (ctxNode && e.button === 0) setCtxNode(null);
     if (ctxQueenzee && e.button === 0) setCtxQueenzee(null);
     if (plusMenu && e.button === 0) setPlusMenu(null);
     const [mx, my] = relPos(e);
     pointersRef.current.set(e.pointerId, { x: mx, y: my });
     if (pointersRef.current.size === 1) {
-      dragRef.current = { mx, my, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
+      dragRef.current = { mx, my, vx: viewRef.current.x, vy: viewRef.current.y, moved: false,
+                          touch: e.pointerType === 'touch' || e.pointerType === 'pen' };
       pinchRef.current = null;
     } else {
       // second (or later) finger: hand the gesture over to the pinch
@@ -1377,7 +1398,10 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     }
     const d = dragRef.current;
     if (d) {
-      if (Math.abs(mx - d.mx) + Math.abs(my - d.my) > 4) d.moved = true;
+      // A finger is not a mouse: a TAP wobbles several px between down and up, and at the mouse's
+      // 4px every such tap became a tiny PAN — the honeycomb nudged and the click never fired, which
+      // read on a phone as "something is on top of the hexagons eating my taps". Touch gets a slop.
+      if (Math.abs(mx - d.mx) + Math.abs(my - d.my) > (d.touch ? TOUCH_TAP_SLOP : MOUSE_TAP_SLOP)) d.moved = true;
       if (d.moved) {
         viewRef.current.x = d.vx + (mx - d.mx);
         viewRef.current.y = d.vy + (my - d.my);
@@ -1484,7 +1508,7 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
   // Open the + hexagon's create menu at the cursor, closing any other menu (one menu at a time —
   // the same rule the xell/queenzee context menus follow). The menu starts at its MAIN level.
   const openPlusMenu = (e) => {
-    setCtxXell(null); setCtxQueenzee(null);
+    setCtxXell(null); setCtxQueenzee(null); setCtxNode(null);
     setPlusSub(false);
     setPlusMenu({ x: e.clientX, y: e.clientY });
   };
@@ -1507,6 +1531,12 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     const d = dragRef.current;
     dragRef.current = null;
     canvasRef.current.style.cursor = 'default';
+    // A finger has no hover: the tooltips a touch drew while it was down would otherwise stay
+    // pinned over the honeycomb after the finger lifted (there is no mouseleave to clear them).
+    if (e.pointerType === 'touch') {
+      hideXellTooltip();
+      if (tipRef.current.el) { tipRef.current.kind = null; tipRef.current.el.style.display = 'none'; }
+    }
     if (wasPinching) return;                                 // a lifted pinch finger is not a click
     if (d?.moved) return;                                    // it was a pan, not a click
     if (e.button !== 0) return;                              // a RIGHT release is the context menu's, not a click
@@ -1637,15 +1667,24 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       }
     }
     const hx = hitHex(wx, wy);
-    if (hx && !xellOf(hx.id)?.hex_kind) {   // a work-node/project cell has no xell verbs to offer
+    const cell = hx ? xellOf(hx.id) : null;
+    if (hx && !cell?.hex_kind) {   // a work-node/project cell has no xell verbs to offer
       e.preventDefault(); e.stopPropagation();
+      setCtxNode(null);
       setCtxXell({ x: e.clientX, y: e.clientY, id: hx.id });
+      return;
+    }
+    // a vacant TASK/ACTIVITY seat → its own menu (open · assign zee · mark done · cancel)
+    if (cell?.hex_kind === 'worknode' && workNodeMenuItems(cell.work_item).length) {
+      e.preventDefault(); e.stopPropagation();
+      setCtxXell(null);
+      setCtxNode({ x: e.clientX, y: e.clientY, id: hx.id });
       return;
     }
     // right-click on the QUEENZEE node (or its logs button) → the queenzee context menu
     if (hitQueenzee(wx, wy) || hitQueenzeeLogs(wx, wy)) {
       e.preventDefault(); e.stopPropagation();
-      setCtxXell(null);
+      setCtxXell(null); setCtxNode(null);
       setCtxQueenzee({ x: e.clientX, y: e.clientY });
       return;
     }
@@ -1670,13 +1709,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       if (e.key === 'Escape') {
         if (plusMenu) { setPlusMenu(null); setPlusSub(false); return; }   // dismiss the menu first
         if (ctxXell) { setCtxXell(null); return; }   // dismiss the menu first — never reset the view for it
+        if (ctxNode) { setCtxNode(null); return; }
         if (expandedId) setExpandedId(null);
         else { viewRef.current = { x: 0, y: 0, k: 1 }; draw(); }   // Esc with nothing open: reset view
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expandedId, draw, ctxXell, plusMenu]);
+  }, [expandedId, draw, ctxXell, ctxNode, plusMenu]);
 
   // Close the xell context menu on any outside interaction — the same close-on-anything the container
   // context menu uses (App.jsx): click, another contextmenu, scroll, Escape. Attached only while the
@@ -1696,6 +1736,23 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       window.removeEventListener('keydown', onKey);
     };
   }, [ctxXell]);
+
+  // Same close-on-anything for a task/activity hexagon's menu.
+  useEffect(() => {
+    if (!ctxNode) return;
+    const close = () => setCtxNode(null);
+    const onKey = (e) => e.key === 'Escape' && close();
+    document.addEventListener('click', close);
+    document.addEventListener('contextmenu', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('contextmenu', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxNode]);
 
   // Same close-on-anything for the QUEENZEE node's menu.
   useEffect(() => {
@@ -1776,6 +1833,29 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
             {items.map((it) => (
               <button key={it.kind} role="menuitem" className={it.tone === 'danger' ? 'ctxitem-danger' : ''}
                       onClick={() => { setCtxXell(null); onAction?.(it.kind, x, diff); }}>
+                {it.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+      {/* A TASK/ACTIVITY hexagon's right-click menu — the node's own verbs (the same list the level
+          bar draws for the node you stand in), dispatched to App's runNodeAction. */}
+      {ctxNode && (() => {
+        const cell = (xells || []).find((xx) => xx.id === ctxNode.id);
+        const item = cell?.work_item;
+        const items = workNodeMenuItems(item);
+        if (!items.length) return null;
+        return (
+          <div className="ctxmenu hive-node-ctx" style={{ left: ctxNode.x, top: ctxNode.y }} role="menu"
+               data-testid="hive-node-ctx"
+               onClick={(e) => e.stopPropagation()}
+               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+            <div className="ctxhead">{item.title} <span className="ctxsub">· {item.kind} · {item.status_label || item.status}</span></div>
+            {items.map((it) => (
+              <button key={it.kind} role="menuitem" title={it.title}
+                      className={it.tone === 'danger' ? 'ctxitem-danger' : ''}
+                      onClick={() => { setCtxNode(null); onNodeAction?.(it.kind, item); }}>
                 {it.label}
               </button>
             ))}
@@ -1927,6 +2007,47 @@ export function drawRelationMark(ctx, cx, cy, size, { kind, slug = null, color =
 // to onOpenProject / onOpenNode (a drill-down), never to the flower — the flower stays a xell's.
 const NODE = { stroke: '#7f95c2', fill: '#141926', text: '#dce4f2', muted: '#8b97a8', chip: '#5b8cff' };
 
+// ── the "XELLS INSIDE" beacon ────────────────────────────────────────────────
+// A project / activity / task hexagon with live xells ANYWHERE beneath it (x.work_xells, every
+// descendant — App.jsx via hive/level.js#descendantXells; project_xells / xell_count for a project)
+// wears a honey-coloured glow ring and a pill in its top band: "◉ 3 XELLS", one status-coloured dot
+// per xell (the colour its own hexagon is painted where it stands). Honey is used for nothing else
+// on a node, so "there is a zee in here" reads at a glance from across the honeycomb.
+export const XELL_BEACON = '#f5b942';
+export function drawXellsInside(ctx, cx, cy, size, xs, n = xs.length) {
+  if (!n) return;
+  ctx.save();
+  hexPath(ctx, cx, cy, size + 3);
+  ctx.lineWidth = 2.2; ctx.setLineDash([]);
+  ctx.shadowColor = withAlpha(XELL_BEACON, 0.8); ctx.shadowBlur = Math.max(4, size * 0.12);
+  ctx.strokeStyle = withAlpha(XELL_BEACON, 0.9); ctx.stroke();
+  ctx.shadowBlur = 0;
+  if (size >= 30) {
+    const chH = Math.max(12, size * 0.16);
+    const dy = size * 0.72;
+    ctx.font = `700 ${Math.max(8, chH * 0.6)}px 'Segoe UI', sans-serif`;
+    const label = `◉ ${n} XELL${n === 1 ? '' : 'S'}`;
+    const r = Math.max(1.8, chH * 0.16), gap = r * 2.6;
+    const maxW = hexHalfWidthAt(size, dy) * 2 * 0.92;
+    const textW = ctx.measureText(label).width;
+    const dots = Math.max(0, Math.min(xs.length, Math.floor((maxW - textW - chH) / gap)));
+    const chW = Math.min(maxW, textW + chH * 0.9 + (dots ? dots * gap + r : 0));
+    const chX = cx - chW / 2, chY = cy - dy - chH / 2;
+    ctx.beginPath(); ctx.roundRect(chX, chY, chW, chH, chH / 2);
+    ctx.fillStyle = withAlpha(XELL_BEACON, 0.95); ctx.fill();
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#1a1205';
+    const tx = chX + chH * 0.45;
+    ctx.fillText(label, tx, chY + chH / 2 + 0.5);
+    for (let i = 0; i < dots; i++) {
+      ctx.beginPath(); ctx.arc(tx + textW + r * 2 + i * gap, chY + chH / 2, r, 0, Math.PI * 2);
+      ctx.fillStyle = statusColor(xs[i]); ctx.fill();
+      ctx.lineWidth = 0.8; ctx.strokeStyle = '#1a1205'; ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 // Greedy two-line word wrap, second line ellipsised by fit(). For the node/project titles — a
 // hexagon can hold two short lines where one would truncate half the words away.
 function wrapTwo(ctx, text, maxW) {
@@ -1996,6 +2117,7 @@ export function drawProjectHex(ctx, hx, { hover, dim }) {
       ctx.fillText(`+${px.length - shown}`, cx, y + r * 3);
     }
   }
+  drawXellsInside(ctx, cx, cy, size, px, Math.max(px.length, n));
   ctx.restore();
 }
 
@@ -2050,6 +2172,7 @@ export function drawWorkNodeHex(ctx, hx, { hover, dim }) {
     ctx.fillText(label, cx, chY + chH / 2 + 0.5);
     assign = { x: chX, y: chY, w: chW, h: chH };
   }
+  drawXellsInside(ctx, cx, cy, size, x.work_xells || []);
   ctx.restore();
   return { assign };
 }
@@ -2065,14 +2188,16 @@ export function drawChildrenChip(ctx, hx, { hover, dim }) {
   if (dim) ctx.globalAlpha = 0.3;
   const chH = Math.max(13, size * 0.17);
   ctx.font = `600 ${Math.max(8, chH * 0.58)}px 'Segoe UI', sans-serif`;
-  const label = `⬡ ${kids}`;
+  // …and how many xells stand ANYWHERE beneath this card, in the beacon's honey
+  const inside = (x.work_xells || []).length;
+  const label = inside ? `⬡ ${kids} · ◉ ${inside}` : `⬡ ${kids}`;
   const chW = ctx.measureText(label).width + chH * 0.9;
   const chX = cx - chW / 2, chY = cy + size * 0.66;
   ctx.beginPath(); ctx.roundRect(chX, chY, chW, chH, chH / 2);
-  ctx.fillStyle = withAlpha('#0a0d13', 0.85); ctx.fill();
-  ctx.lineWidth = 1; ctx.strokeStyle = withAlpha(NODE.stroke, hover ? 1 : 0.6); ctx.stroke();
+  ctx.fillStyle = inside ? withAlpha(XELL_BEACON, 0.95) : withAlpha('#0a0d13', 0.85); ctx.fill();
+  ctx.lineWidth = 1; ctx.strokeStyle = inside ? XELL_BEACON : withAlpha(NODE.stroke, hover ? 1 : 0.6); ctx.stroke();
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillStyle = NODE.text;
+  ctx.fillStyle = inside ? '#1a1205' : NODE.text;
   ctx.fillText(label, chX + chW / 2, chY + chH / 2 + 0.5);
   ctx.restore();
   return { x: chX, y: chY, w: chW, h: chH };
@@ -3138,6 +3263,11 @@ export function xellContextMenuItems(x, diff) {
         tone: VERB_MENU_TONE[kind] || '',
       });
     }
+  }
+  // THE XELL'S WORK ITEM — closing the task/activity it carries is its own decision, separate from
+  // tearing the xell down (hive/workNode.js). Offered only for an OPEN task/activity.
+  if (!x.is_production && isOpenWorkItem(x.work_item)) {
+    items.push({ kind: 'workDone', label: `✓ Mark its ${x.work_item.kind} done (keep the xell)`, tone: '' });
   }
   return items;
 }

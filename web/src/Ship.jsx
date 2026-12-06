@@ -10,6 +10,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { decideShip, dismissShip, deferShip, resumeShip, unlockAndShip, holdProdLock, forceReleaseProdLock, getSites, bundleDeferredShips } from './api.js';
 import { showAlert, showConfirm } from './Dialog.jsx';
 import { shipFailureReport, shipHasFailureOutput } from './shipFailure.js';
+import XellLink from './XellLink.jsx';
 
 const short = (s) => (s ? String(s).slice(0, 8) : '—');
 
@@ -242,7 +243,7 @@ export function ShipPayload({ req }) {
           <li key={i} className={`ship-payload-commit${c.unattributed ? ' unattributed' : ''}${c.reviewed === false ? ' unread' : ''}`} data-testid="ship-payload-commit">
             <code>{short(c.sha)}</code> {c.subject}
             <span className="ship-payload-when">
-              {' — '}landed by {c.xell_slug || 'unknown'}{c.landed_at ? ` · ${new Date(c.landed_at).toLocaleDateString()}` : ''}
+              {' — '}landed by {c.xell_slug ? <XellLink id={c.xell_id} slug={c.xell_slug} /> : 'unknown'}{c.landed_at ? ` · ${new Date(c.landed_at).toLocaleDateString()}` : ''}
             </span>
             {c.reviewed === false && (
               <span className="ship-payload-review-badge unread" data-testid="ship-payload-unread">unread</span>
@@ -413,7 +414,7 @@ function ShipCard({ req, live, prodSites, prodLock, onDone, onForwardToZee }) {
     <div className={`ship-card s-${req.status}${deferred ? ' deferred' : ''}`}>
       <div className="land-head">
         <span className="land-what">
-          <b>{req.xell_slug}</b> wants to ship <b>{short(req.commit)}</b> to{' '}
+          <XellLink id={req.xell_id} slug={req.xell_slug} /> wants to ship <b>{short(req.commit)}</b> to{' '}
           <b>PRODUCTION{!pending && siteName ? ` @ ${siteName}` : ''}</b>
         </span>
         <span className="land-meta">{deferred ? 'deferred' : req.status}</span>
@@ -549,7 +550,7 @@ function ShipCard({ req, live, prodSites, prodLock, onDone, onForwardToZee }) {
       {err && <div className="land-err">{err}</div>}
       {pending && prodLocked && (
         <div className="ship-locked-note" data-testid="ship-locked-note">
-          🔒 production is locked by <b>{prodLock.xell_slug}</b>
+          🔒 production is locked by <XellLink id={prodLock.xell_id} slug={prodLock.xell_slug} />
           {prodLock.held ? ' (held open)' : ''} — approving is disabled until it releases. Use
           “Unlock &amp; ship” to take prod now.
         </div>
@@ -629,7 +630,7 @@ function LockCountdown({ lock, projectId, onChanged }) {
     // So this is the state that most needs the button, not the one that least needs it.
     return (
       <div className="lock-bar held">
-        🔒 <b>{lock.xell_slug}</b> is holding the production lock — countdown cancelled, it will not
+        🔒 <XellLink id={lock.xell_id} slug={lock.xell_slug} /> is holding the production lock — countdown cancelled, it will not
         auto-release.
         <button className="lock-release" data-testid="lock-release-held"
                 disabled={busy} onClick={release}>{busy ? '…' : 'Release now'}</button>
@@ -639,7 +640,7 @@ function LockCountdown({ lock, projectId, onChanged }) {
   if (left == null) return null;
   return (
     <div className="lock-bar">
-      🔒 <b>{lock.xell_slug}</b> holds production · releasing in <b className="lock-clock">{mmss(left)}</b>
+      🔒 <XellLink id={lock.xell_id} slug={lock.xell_slug} /> holds production · releasing in <b className="lock-clock">{mmss(left)}</b>
       <span className="lock-q"> — still verifying? Hold it and the countdown stops.</span>
       <button className="lock-hold" disabled={busy} onClick={hold}>{busy ? '…' : 'Hold the lock'}</button>
       <button className="lock-release" data-testid="lock-release"
@@ -667,7 +668,7 @@ function RefusedAsks({ refused }) {
                + 'The zee asked to ship and the gate refused it outright — a ship builds from main, so '
                + 'unlanded or uncommitted work would not be in it. Nothing is pending: it must land first, '
                + 'then ask again. This line clears as soon as it raises a real request.'}>
-          <b>{r.xell_slug}</b> asked {r.at ? new Date(r.at).toLocaleTimeString() : ''} — {r.reason || 'no reason recorded'}
+          <XellLink id={r.xell_id} slug={r.xell_slug} /> asked {r.at ? new Date(r.at).toLocaleTimeString() : ''} — {r.reason || 'no reason recorded'}
         </div>
       ))}
     </div>

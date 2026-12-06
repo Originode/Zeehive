@@ -36,7 +36,12 @@ const isMobileChat = (() => {
 
 createRoot(document.getElementById('root')).render(
   isMobileChat
-    ? <MobileChat />
+    // the hosts ride /m too: the full-screen terminal tab's file explorer opens files through them
+    ? <React.Fragment>
+        <MobileChat />
+        <DialogHost />
+        <FileViewerHost />
+      </React.Fragment>
     : <React.Fragment>
         <App />
         <DialogHost />

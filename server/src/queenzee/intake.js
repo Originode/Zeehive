@@ -37,7 +37,7 @@ import { gatewayEnv } from '../lib/gateway.js';
 import { GATEWAY_UNREACHABLE_DEATH } from '../lib/turn-death.js';
 import { spawnPrepFor, summarizePrepSteps, bakesImage, prewarmsCage } from '../lib/spawn-prep.js';
 import { mintXellToken } from '../lib/xell-token.js';
-import { deviceForXell, deviceLoop, deviceConfig, attachDeviceXhip } from '../lib/devices.js';
+import { deviceForXell, deviceLoop, deviceConfig, attachDeviceXhip, listProjectDevices } from '../lib/devices.js';
 import { harnessForXell, effectiveHarness, harnessLayerText, harnessFiles, harnessBridge, assignHarness, defaultHarnessId,
          resolveHarness, harnessFitsType, typeMismatchReason } from '../lib/harness.js';
 import { resolveDispatchModel, effectiveModelPolicy } from '../lib/model-policy.js';
@@ -996,17 +996,26 @@ export async function bindingFor(xellId, zee, task, { cxell = false } = {}) {
   // zee its adb address + the build→install→run→screenshot loop; otherwise, if the project opts in
   // (manifest device.enabled), tell it that `zee device` will attach one on demand. Off entirely for
   // projects with no device declared, so a web-only xell's binding is unchanged.
+  // DETECTION: the phones a human REGISTERED for this project (console → Machines → 📱 devices) are
+  // offered too, manifest or not — a registered phone nobody tells the zee about is a phone nobody
+  // tests on. `available` is the same list `zee device --list` returns.
   const dev = await deviceForXell(xellId);
   const proj = await one(`SELECT manifest FROM project WHERE id=$1`, [xell.project_id]);
   const devCfg = deviceConfig(proj);
+  const available = (await listProjectDevices(xell.project_id).catch(() => []))
+    .map((d) => ({ name: d.name, serial: d.serial, transport: d.transport, health: d.health, in_use_by: d.in_use_by }));
   const device = dev
-    ? { attached: true, ...dev, loop: deviceLoop(dev, cxell ? { buildApkHint: './gradlew assembleDebug  # in /work/repo' } : {}) }
-    : (devCfg.enabled
-      ? { attached: false, platform: 'android', kind: devCfg.kind,
-          how: 'This project can attach a mobile DEVICE (Android) so you can build, install and VISUALLY '
-             + 'verify your app on it. It is not attached yet — attach one on demand when you are ready '
-             + `to test on-device${cxell ? ' with `zee device`' : ''}. It is throwaway (torn down with this xell).`,
-          attach: cxell ? 'zee device' : null }
+    ? { attached: true, ...dev, loop: deviceLoop(dev, cxell ? { buildApkHint: './gradlew assembleDebug  # in /work/repo' } : {}), available }
+    : ((devCfg.enabled || available.length)
+      ? { attached: false, platform: 'android', kind: available.length && !devCfg.kindExplicit ? 'physical' : devCfg.kind, available,
+          how: (available.length
+                 ? `This project has ${available.length} registered Android device(s) (see \`available\`: serial, transport, live health, who holds it). `
+                 : 'This project can attach a mobile DEVICE (Android). ')
+             + 'Build, install and VISUALLY verify your app on one. None is attached yet — '
+             + (cxell ? '`zee device --list` to see them, `zee device` to take the first free ready one, `zee device --use <serial>` to pick. ' : 'attach one on demand. ')
+             + 'A phone is SHARED (uninstall your app and detach when done); an emulator is throwaway.',
+          list: cxell ? 'zee device --list' : null,
+          attach: cxell ? 'zee device [--use <serial>]' : null }
       : null);
 
   return {

@@ -25,7 +25,8 @@ import { logline } from './logbus.js';
 import { cleanGitEnv } from './git.js';
 import { computePorts } from './provision.js';
 import { namingFor } from './manifest.js';
-import { deviceCapableMachine, machineForCtx } from './machines.js';
+import { deviceCapableMachine, machineForCtx, queenzeeHostCtx } from './machines.js';
+import { adbServerDevices } from './adb-protocol.js';
 
 const MODE = process.env.PROVISION_MODE === 'real' ? 'real' : 'simulate';
 
@@ -48,6 +49,9 @@ export function deviceConfig(project) {
   return {
     enabled: !!d.enabled,
     kind: d.kind === 'physical' ? 'physical' : 'emulator',
+    // Did the manifest actually CHOOSE a kind? When it did not, attach may pick a phone over an
+    // emulator because the project has phones registered (attachDeviceXhip) — a declared kind wins.
+    kindExplicit: d.kind === 'physical' || d.kind === 'emulator',
     image: d.image || DEFAULT_EMULATOR_IMAGE,
     // The cxell image this project's zee runs in. A device project that BUILDS apps sets this to the
     // Android SDK variant (docker/zeehive/Dockerfile.zee-agent-android → zeehive/zee-agent-android) so
@@ -106,7 +110,7 @@ function deviceHandle(c) {
     serial: usbSerial || `${host}:${c.host_port}`,   // the `-s` target
     connect,                                          // run this first
     adb_prefix: adbPrefix,                            // then every command is `${adb_prefix} …`
-    viewer_url: c.url || null,                        // noVNC web screen (emulator only)
+    viewer_url: c.isolation === 'per-xell' ? (c.url || null) : null,   // noVNC web screen (emulator only; a shared row's url is its label)
     image: c.image_tag || null,
     docker_ctx: c.docker_ctx || null,
   };
@@ -151,10 +155,31 @@ async function pickDeviceHost(preferCtx = null) {
   return m;
 }
 
+// ── LIST what a zee could attach: every device registered for the project ─────────────────────
+// The DETECTION half of `zee device` (`--list`, and the `device.available` block of the claim
+// binding): the shared phones registered for this project — name, serial, transport, the live
+// health the sweep measured (up = the adb server lists it ready), and which live xell holds it.
+// Ready-and-free first. A zee reads this BEFORE attaching, so it never reaches for an emulator on a
+// project whose phones are sitting right there.
+export async function listProjectDevices(projectId) {
+  const rows = await q(
+    `SELECT c.*, c.host AS host_addr,
+            (SELECT x.slug FROM xell_uses_container uc JOIN xell x ON x.id = uc.xell_id
+              WHERE uc.container_id = c.id AND x.status <> 'retired' LIMIT 1) AS in_use_by
+       FROM container c
+      WHERE c.project_id = $1 AND c.role = 'device' AND c.isolation = 'shared'
+      ORDER BY (c.health = 'up') DESC, c.created_at`, [projectId]);
+  return rows.map((c) => ({ ...deviceHandle(c), label: c.url || null, in_use_by: c.in_use_by || null,
+                            free: !c.in_use_by, ready: c.health === 'up' }));
+}
+
 // ── ATTACH (the lazy entry — dispatch-auto, the `zee device` verb, or a human action) ──────────
 // Idempotent: a xell that already has a device gets its existing handle back. Otherwise stand up (or
-// link) one and return the handle. kind defaults to the project's manifest choice.
-export async function attachDeviceXhip(xellId, { kind = null } = {}) {
+// link) one and return the handle. The KIND: an explicit `kind`, else `use` (naming a registered
+// phone IS asking for a phone), else the manifest's declared kind, else — when the project has phones
+// REGISTERED — a phone, else the emulator default. That last rule is what lets a human plug a phone in
+// and register it in the console without also editing the project's zeehive.yml.
+export async function attachDeviceXhip(xellId, { kind = null, use = null } = {}) {
   const existing = await deviceForXell(xellId);
   if (existing) return { ok: true, attached: false, already: true, device: existing };
 
@@ -165,9 +190,11 @@ export async function attachDeviceXhip(xellId, { kind = null } = {}) {
   }
   const project = await one(`SELECT * FROM project WHERE id=$1`, [xell.project_id]);
   const cfg = deviceConfig(project);
-  const want = kind || cfg.kind;
+  const hasRegistered = !!(await one(
+    `SELECT 1 FROM container WHERE project_id=$1 AND role='device' AND isolation='shared' LIMIT 1`, [xell.project_id]));
+  const want = kind || (use ? 'physical' : (cfg.kindExplicit ? cfg.kind : (hasRegistered ? 'physical' : cfg.kind)));
   return want === 'physical'
-    ? linkPhysicalDevice(xell, project)
+    ? linkPhysicalDevice(xell, project, { use })
     : runEmulatorDevice(xell, project, cfg);
 }
 
@@ -235,23 +262,40 @@ async function runEmulatorDevice(xell, project, cfg) {
 }
 
 // PHYSICAL — link a pre-registered shared device that is not already in use by another live xell.
-async function linkPhysicalDevice(xell, project) {
+// `use` names ONE device (its serial, its host:port, or its row name); without it the first FREE one
+// is taken, ready (health up) ones first. The refusal says which of the three it was — nothing
+// registered, all in use, or the named one missing/held — because the human's fix differs for each.
+async function linkPhysicalDevice(xell, project, { use = null } = {}) {
+  const match = `($2::text IS NULL OR c.name = $2 OR c.conn_ref = 'usb:' || $2 OR (c.host || ':' || c.host_port::text) = $2)`;
   const free = await one(
     `SELECT c.*, c.host AS host_addr FROM container c
-      WHERE c.project_id=$1 AND c.role='device' AND c.isolation='shared'
+      WHERE c.project_id=$1 AND c.role='device' AND c.isolation='shared' AND ${match}
         AND NOT EXISTS (
           SELECT 1 FROM xell_uses_container uc JOIN xell x ON x.id = uc.xell_id
            WHERE uc.container_id = c.id AND x.status <> 'retired')
-      ORDER BY c.created_at LIMIT 1`, [xell.project_id]);
+      ORDER BY (c.health = 'up') DESC, c.created_at LIMIT 1`, [xell.project_id, use]);
   if (!free) {
-    throw new Error(`no free physical device for ${project.name} — every registered device is in use, `
-      + 'or none is registered. Register one against a can_device machine first (POST /api/devices).');
+    const all = await listProjectDevices(xell.project_id);
+    if (!all.length) {
+      throw new Error(`no physical device is registered for ${project.name} — a human registers one in the `
+        + 'console (Machines → 📱 devices → ＋ phone) first.');
+    }
+    if (use) {
+      const named = all.find((d) => d.name === use || d.serial === use);
+      throw new Error(named
+        ? `device ${use} is in use by xell ${named.in_use_by} — pick another (zee device --list) or wait for it`
+        : `no registered device matches '${use}' — zee device --list shows the serials/names you can --use`);
+    }
+    throw new Error(`every registered device for ${project.name} is in use (`
+      + all.map((d) => `${d.serial} by ${d.in_use_by}`).join(', ') + ') — zee device --list to watch for one to free up');
   }
   await q(`INSERT INTO xell_uses_container (xell_id, container_id, relation) VALUES ($1,$2,'uses')
            ON CONFLICT DO NOTHING`, [xell.id, free.id]);
   broadcast('container', free);
-  logline('device', `linked PHYSICAL device ${free.name} to ${xell.slug} — adb ${free.host_addr}:${free.host_port}`);
-  return { ok: true, attached: true, device: deviceHandle(free), physical: true };
+  logline('device', `linked PHYSICAL device ${free.name} to ${xell.slug} — adb ${free.host_addr}:${free.host_port} (health ${free.health})`);
+  const health_note = free.health === 'up' ? null
+    : `this device's last measured health is '${free.health}' — the adb server may not list it ready. Run the connect line and check \`adb devices\` before you install.`;
+  return { ok: true, attached: true, device: deviceHandle(free), physical: true, ...(health_note ? { health_note } : {}) };
 }
 
 // ── DETACH (on-demand release; teardown is handled by the reaper for free) ─────────────────────
@@ -393,6 +437,23 @@ export async function listUsbDevices(machineId) {
   return { ok: true, machine: m.key, devices };
 }
 
+// Tag each listed serial net|usb by shape and mark it `registered` when a shared device row already
+// covers it for projectId — a direct net row by host:port, a shared-server row by conn_ref — so the UI
+// shows Register only for the ones not yet added.
+async function annotateRegistered(parsed, projectId) {
+  const existing = projectId
+    ? await q(`SELECT host AS host, host_port, conn_ref FROM container
+                WHERE project_id=$1 AND role='device' AND isolation='shared'`, [projectId])
+    : [];
+  return parsed.map((d) => {
+    const kind = d.serial.includes(':') ? 'net' : 'usb';
+    const [host, port] = kind === 'net' ? d.serial.split(':') : [null, null];
+    const registered = existing.some((e) => e.conn_ref === `usb:${d.serial}`
+      || (kind === 'net' && e.conn_ref == null && e.host === host && String(e.host_port) === String(port)));
+    return { ...d, kind, registered };
+  });
+}
+
 // List the adb devices a MACHINE can see, tagged and annotated for the dashboard's "list adb devices"
 // action (a Register button per device). Two sources, tried in order:
 //   1. the machine's shared adb-host container (USB-plugged phones) — `docker exec … adb devices`;
@@ -401,9 +462,28 @@ export async function listUsbDevices(machineId) {
 // Each entry is tagged net|usb by its serial shape (a `host:port` serial is a network device; a bare
 // serial is USB) and marked `registered` when a shared device row already covers it for `projectId`,
 // so the UI shows Register only for the ones not yet added.
-export async function listAdbDevices(machineId, { projectId = null } = {}) {
+export async function listAdbDevices(machineId, { projectId = null, server = null } = {}) {
   const m = await one(`SELECT * FROM machine WHERE id=$1`, [machineId]);
   if (!m) throw new Error('machine not found');
+
+  // A NAMED adb server (`server` = "host:port") — the wizard's "scan" for a phone shared through an
+  // adb server the operator runs themselves (their PC's `adb -a nodaemon server`, or an adb-host).
+  // Spoken over TCP in the adb protocol: no `adb` binary and no docker involved, and it works in
+  // every mode because it touches nothing — it is a read of a server the operator pointed us at.
+  if (server) {
+    const [sh, sp] = String(server).split(':');
+    const sport = Number(sp);
+    if (!sh || !Number.isInteger(sport) || sport <= 0) throw new Error('server must be host:port (e.g. host.docker.internal:5037)');
+    let parsed;
+    try { parsed = await adbServerDevices(sh, sport); }
+    catch (e) {
+      return { ok: false, machine: m.key, source: 'adb-server', server, devices: [],
+        error: `${e.message} — is the shared adb server running there (adb -a -P ${sport} nodaemon server), and is ${sport} open in that machine's firewall?` };
+    }
+    const devices = await annotateRegistered(parsed, projectId);
+    return { ok: true, machine: m.key, source: 'adb-server', server, devices,
+      note: `read from the adb server at ${server} — the address a cage will use is the one you typed.` };
+  }
   if (MODE !== 'real') return { ok: true, machine: m.key, source: 'simulate', devices: [] };
 
   const containerName = `zeehive_adbhost_${m.key.replace(/-/g, '_')}`;
@@ -427,21 +507,7 @@ export async function listAdbDevices(machineId, { projectId = null } = {}) {
     .map((l) => l.trim()).filter(Boolean)
     .map((l) => { const [serial, state] = l.split(/\s+/); return { serial, state: state || 'unknown' }; });
 
-  const existing = projectId
-    ? await q(`SELECT host AS host, host_port, conn_ref FROM container
-                WHERE project_id=$1 AND role='device' AND isolation='shared'`, [projectId])
-    : [];
-  const devices = parsed.map((d) => {
-    const kind = d.serial.includes(':') ? 'net' : 'usb';
-    let registered = false;
-    if (kind === 'net') {
-      const [host, port] = d.serial.split(':');
-      registered = existing.some((e) => e.host === host && String(e.host_port) === String(port));
-    } else {
-      registered = existing.some((e) => e.conn_ref === `usb:${d.serial}`);
-    }
-    return { ...d, kind, registered };
-  });
+  const devices = await annotateRegistered(parsed, projectId);
   // WHERE this ran matters, and an empty list is usually a location mismatch, not a fault: `adb
   // devices` here reads the adb server ON THE SERVER'S HOST (source='host-adb') or inside the machine's
   // adb-host container ('adb-host') — NOT the operator's laptop. A phone plugged into a Windows/Mac
@@ -482,4 +548,83 @@ export async function discoverUsbDevices(machineId, { projectId }) {
   logline('device', `USB discovery on ${listed.machine}: ${registered.length} registered, ${skipped.length} skipped `
     + `(of ${listed.devices.length} attached)`);
   return { ok: true, machine: listed.machine, devices: listed.devices, registered, skipped };
+}
+
+// ── THE SETUP SCRIPT a human downloads to SHARE their PC's phones with the fleet ────────────────
+// The "via shared adb server" shape (docs/android-device-lab-decision-record.md DR-1) needs ONE adb
+// server, on the machine the phone is plugged into, listening on all interfaces so cages can reach it.
+// Setting that up by hand is four commands in the right order plus a firewall rule, and the wizard
+// hands it over as a file instead: everything a cage will later dial is baked in (the port, and the
+// ADDRESS the cages use — host.docker.internal when the machine IS the queenzee host, else its IP).
+// Pure: renders text from values. The route resolves the machine and sets the download headers.
+export function renderAdbShareScript({ os, machineKey, addr, port = ADB_SERVER_PORT, consolePath = 'Machines → 📱 devices → ＋ phone → via shared adb server' }) {
+  const scan = `${addr}:${port}`;
+  if (os === 'windows') {
+    return { filename: `zeehive-share-adb-${machineKey}.bat`, contentType: 'application/x-bat', body: [
+      '@echo off',
+      `REM ZEEHIVE - share this PC's Android devices with the fleet (machine "${machineKey}").`,
+      'REM It: checks adb is installed, opens TCP ' + port + ' in Windows Firewall (first run needs Administrator),',
+      'REM restarts the adb server listening on ALL interfaces, and keeps it running in THIS window.',
+      'REM SECURITY: an adb server reachable over the network is unauthenticated root on every attached',
+      'REM phone. Keep this PC on the trusted LAN and close the window when you are done.',
+      'where adb >nul 2>nul || (',
+      '  echo adb was not found on PATH. Install Android platform-tools and add it to PATH:',
+      '  echo   https://developer.android.com/tools/releases/platform-tools',
+      '  pause & exit /b 1',
+      ')',
+      `netsh advfirewall firewall show rule name="ZEEHIVE adb share" >nul 2>nul || netsh advfirewall firewall add rule name="ZEEHIVE adb share" dir=in action=allow protocol=TCP localport=${port} >nul 2>nul || echo (firewall rule NOT added - run this file once as Administrator)`,
+      'adb kill-server >nul 2>nul',
+      'echo.',
+      'echo 1. Plug your phone in over USB (Developer options - USB debugging ON).',
+      'echo 2. On the phone, accept "Allow USB debugging?" ONCE and TICK "Always allow from this computer" -',
+      'echo    without the tick Android asks again on EVERY reconnect. Then in Developer options turn ON',
+      'echo    "Disable adb authorization timeout" (Android 11+ silently forgets this PC after 7 idle days).',
+      `echo 3. In the ZEEHIVE console: ${consolePath}, scan  ${scan}  and register the phone.`,
+      'echo    (Optional, to go wireless afterwards: in ANOTHER window run  adb tcpip 5555  then',
+      'echo     adb connect PHONE-IP:5555  - the phone then stays attached without the cable.)',
+      'echo.',
+      `echo Shared adb server starting on 0.0.0.0:${port} - KEEP THIS WINDOW OPEN while zees use the phone.`,
+      `adb -a -P ${port} nodaemon server`,
+      '', ].join('\r\n') };
+  }
+  return { filename: `zeehive-share-adb-${machineKey}.sh`, contentType: 'application/x-sh', body: [
+    '#!/usr/bin/env bash',
+    `# ZEEHIVE — share this machine's Android devices with the fleet (machine "${machineKey}").`,
+    '# It: checks adb is installed, starts the adb server listening on ALL interfaces on TCP ' + port + ',',
+    '# and keeps it running in THIS terminal. Open the port in your firewall if one is on (ufw example below).',
+    '# SECURITY: an adb server reachable over the network is unauthenticated root on every attached phone.',
+    '# Keep this machine on the trusted LAN and stop the server (Ctrl-C) when you are done.',
+    'set -e',
+    'if ! command -v adb >/dev/null 2>&1; then',
+    '  echo "adb was not found on PATH. Install Android platform-tools:"',
+    '  echo "  https://developer.android.com/tools/releases/platform-tools  (or: sudo apt install android-tools-adb)"',
+    '  exit 1',
+    'fi',
+    `command -v ufw >/dev/null 2>&1 && sudo ufw status | grep -q active && sudo ufw allow ${port}/tcp comment "ZEEHIVE adb share" || true`,
+    'adb kill-server >/dev/null 2>&1 || true',
+    'echo',
+    'echo "1. Plug your phone in over USB (Developer options → USB debugging ON)."',
+    'echo "2. On the phone, accept \"Allow USB debugging?\" ONCE and TICK \"Always allow from this computer\" —"',
+    'echo "   without the tick Android asks again on EVERY reconnect. Then in Developer options turn ON"',
+    'echo "   Disable adb authorization timeout (Android 11+ silently forgets this PC after 7 idle days)."',
+    `echo "3. In the ZEEHIVE console: ${consolePath}, scan  ${scan}  and register the phone."`,
+    'echo "   (Optional, wireless afterwards: in another terminal  adb tcpip 5555 && adb connect PHONE-IP:5555)"',
+    'echo',
+    `echo "Shared adb server starting on 0.0.0.0:${port} — keep this terminal open while zees use the phone."`,
+    `exec adb -a -P ${port} nodaemon server`,
+    '', ].join('\n') };
+}
+
+// Resolve the machine, decide the address cages will dial, render. The queenzee-host machine is
+// reached from a cage as host.docker.internal (the same name every cage already uses for the API);
+// any other machine by its host_ip — refused by name when it has none, because a script with a blank
+// address would "work" and then every cage would dial nothing.
+export async function adbShareScript(machineId, { os = 'linux', port = ADB_SERVER_PORT } = {}) {
+  const m = await one(`SELECT * FROM machine WHERE id=$1`, [machineId]);
+  if (!m) throw new Error('machine not found');
+  const addr = m.docker_ctx === queenzeeHostCtx() ? 'host.docker.internal' : m.host_ip;
+  if (!addr) throw new Error(`machine ${m.key} has no host_ip — set it (Machines → ${m.key} → host) so cages know where to dial the adb server`);
+  const p = Number(port);
+  if (!Number.isInteger(p) || p <= 0 || p > 65535) throw new Error('port must be 1-65535');
+  return renderAdbShareScript({ os: os === 'windows' ? 'windows' : 'linux', machineKey: m.key, addr, port: p });
 }

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import ProjectSetup from './ProjectSetup.jsx';
 import HarnessManager from './HarnessManager.jsx';
+import { projectTreeRows } from './projectTree.js';
 import { showConfirm } from './Dialog.jsx';
 
 // Two separate controls beside the "Project:" label:
@@ -12,6 +13,7 @@ import { showConfirm } from './Dialog.jsx';
 export default function ProjectMenu({ projects, currentId, onSelect, onCreate, onDelete, onChanged }) {
   const [open, setOpen] = useState(false);
   const [setup, setSetup] = useState(null);   // false=closed, null-project=create, project=edit
+  const [setupNested, setSetupNested] = useState(null);   // the parent context when creating a SUB-project
   const [showSetup, setShowSetup] = useState(false);
   const [showHarness, setShowHarness] = useState(false);   // harness web-UI bridge (Hermes) setup
   const [err, setErr] = useState(null);
@@ -41,9 +43,21 @@ export default function ProjectMenu({ projects, currentId, onSelect, onCreate, o
     } finally { setBusy(false); }
   };
 
-  const openSetup = (project) => { setSetup(project); setShowSetup(true); setOpen(false); };
+  const openSetup = (project) => { setSetupNested(null); setSetup(project); setShowSetup(true); setOpen(false); };
+  // ＋ on a project row — onboard a SUB-project of it. The same CreateForm as the honeycomb's
+  // nested path: the folder is confined to the parent's repo_root and git_behavior is forced, and
+  // now the parent id rides along so the row actually REMEMBERS who it belongs to (263).
+  const openSubProject = (p) => {
+    setSetup(null);
+    setSetupNested({ parent_project_id: p.id, parent_name: p.name, parent_repo_root: p.repo_root });
+    setShowSetup(true); setOpen(false);
+  };
 
   const current = projects.find((p) => p.id === currentId) || null;
+  // Children sit UNDER their parent in the switcher (migration 263); projectTreeRows is pure and
+  // keeps a row whose parent is missing visible at the top level rather than dropping it.
+  const tree = projectTreeRows(projects);
+  const parentName = (pid) => projects.find((x) => x.id === pid)?.name || 'another project';
 
   // What is waiting on a human in a project — a pending ship or a held landing. The console is
   // per-project (production panel, landing banner, honeycomb: all the SELECTED project), so an
@@ -75,10 +89,16 @@ export default function ProjectMenu({ projects, currentId, onSelect, onCreate, o
         <div className="projpop" role="menu">
           <div className="projpop-h">Projects</div>
           <ul className="projpop-list">
-            {projects.map((p) => (
-              <li key={p.id} className={p.id === currentId ? 'sel' : ''}>
-                <button className="projpop-pick" onClick={() => { onSelect(p.id); setOpen(false); }} title={p.repo_root}>
+            {tree.map(({ project: p, depth }) => (
+              <li key={p.id} className={p.id === currentId ? 'sel' : ''} data-depth={depth}
+                  data-testid="projpop-row">
+                <button className="projpop-pick" onClick={() => { onSelect(p.id); setOpen(false); }}
+                        title={depth > 0
+                          ? `sub-project of ${p.parent_project_id ? parentName(p.parent_project_id) : 'a project'} — ${p.repo_root}`
+                          : p.repo_root}
+                        style={depth > 0 ? { paddingLeft: 8 + depth * 14 } : undefined}>
                   <span className="dot">{p.id === currentId ? '●' : '○'}</span>
+                  {depth > 0 && <span className="projpop-branch" aria-hidden="true">↳</span>}
                   <span className="pn">{p.name}</span>
                   <span className="pc">{p.xell_count ?? 0} xell{Number(p.xell_count) === 1 ? '' : 's'}</span>
                   {waiting(p) > 0 && (
@@ -88,6 +108,9 @@ export default function ProjectMenu({ projects, currentId, onSelect, onCreate, o
                     </span>
                   )}
                 </button>
+                <button className="projpop-del" data-testid="projpop-add-sub"
+                        title={`Onboard a sub-project of ${p.name}`}
+                        disabled={busy} onClick={() => openSubProject(p)}>＋</button>
                 <button className="projpop-del" title={`Configure ${p.name} (sites, ingress, containers, spawn template)`}
                         disabled={busy} onClick={() => openSetup(p)}>✎</button>
                 <button className="projpop-del" title={`Remove ${p.name}`}
@@ -102,7 +125,8 @@ export default function ProjectMenu({ projects, currentId, onSelect, onCreate, o
         </div>
       )}
       {showSetup && (
-        <ProjectSetup project={setup} onClose={() => setShowSetup(false)}
+        <ProjectSetup project={setup} nested={setupNested}
+                      onClose={() => { setShowSetup(false); setSetupNested(null); }}
                       onChanged={onChanged} onSelect={onSelect} />
       )}
       {showHarness && <HarnessManager onClose={() => setShowHarness(false)} />}
