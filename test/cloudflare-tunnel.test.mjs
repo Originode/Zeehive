@@ -20,6 +20,9 @@
 //   D. ensureProdTunnel end-to-end against a FAKE `docker` on PATH (records argv + env): create,
 //      keep, replace on rotation, refuse a foreign container, simulate runs nothing, paused = skip.
 //   E. wiring — shipgate calls it before the build loop and never lets it fail the ship.
+//   F. ONLINE? — the cloudflared log parser, the verdict, the chip's words, and the rendered chip:
+//      nothing without a token, a ↻ only when configured-but-not-online (and never on a foreign name).
+//   G. the status reader + POST /tunnel-start route logic against the same fake docker (logs too).
 //
 // Needs DATABASE_URL (a `zee db-sandbox --migrate` DSN is right). Cleans up its rows in a finally.
 import { readFileSync, writeFileSync, mkdtempSync, chmodSync, existsSync, rmSync } from 'node:fs';
@@ -109,6 +112,7 @@ if (!process.env.DATABASE_URL) {
 const fs = require('fs');
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(logf)}, JSON.stringify({ a, tok: process.env.TUNNEL_TOKEN || null }) + '\\n');
+if (a.includes('logs')) { const lf = ${JSON.stringify(state)} + '.log'; if (fs.existsSync(lf)) process.stderr.write(fs.readFileSync(lf, 'utf8')); process.exit(0); }
 const i = a.indexOf('inspect') >= 0 ? 'inspect' : a.indexOf('run') >= 0 ? 'run' : a.indexOf('rm') >= 0 ? 'rm' : null;
 if (i === 'inspect') {
   if (!fs.existsSync(${JSON.stringify(state)})) { process.stderr.write('Error: No such object: x'); process.exit(1); }
@@ -176,10 +180,30 @@ process.exit(0);
     ok(r4.method === 'refused' && r4.ok === false && r4.nonfatal === true, 'a foreign container is refused, non-fatally');
     ok(calls().slice(before).every((c) => c.a.includes('inspect')), 'and nothing but inspect touched it');
 
+
+    console.log('\n── G. the status reader, on a fake docker with cloudflared logs ──');
+    // r4 left a FOREIGN container in place → name taken
+    eq((await tun.prodTunnelStatus(pid, { fresh: true })).state, 'refused', 'a foreign same-named container reads as refused');
+    rmSync(state, { force: true });
+    eq((await tun.prodTunnelStatus(pid, { fresh: true })).state, 'not-started', 'token connected, no container → not-started');
+    const started = await tun.ensureProdTunnel(project, null, { mode: 'real' });   // what POST /tunnel-start runs
+    eq(started.method, 'created', 'the ↻ step (ensureProdTunnel) starts it');
+    writeFileSync(state + '.log', '2026-12-06T04:00:00Z ERR Failed to dial a quic connection error="timeout"\n');
+    eq((await tun.prodTunnelStatus(pid, { fresh: true })).state, 'connecting', 'running with no edge connection → connecting');
+    writeFileSync(state + '.log', [
+      '2026-12-06T04:00:01Z INF Registered tunnel connection connIndex=0 connection=a event=0 ip=1.1.1.1 location=ams01 protocol=quic',
+      '2026-12-06T04:00:02Z INF Registered tunnel connection connIndex=1 connection=b event=0 ip=1.1.1.2 location=fra08 protocol=quic',
+    ].join('\n'));
+    const on = await tun.prodTunnelStatus(pid, { fresh: true });
+    ok(on.state === 'online' && on.connections === 2 && on.locations.join() === 'ams01,fra08', 'registered connections → online, 2, ams01+fra08');
+    const cached = await tun.prodTunnelStatus(pid);
+    eq(cached.checked_at, on.checked_at, 'a non-fresh read inside 20s is served from the cache');
+    rmSync(state + '.log', { force: true });
     for (const a of await q(`SELECT id FROM provider_token WHERE project_id=$1`, [pid])) {
       await setProviderAccountPaused(pid, a.id, true, { by: 'test' });
     }
     eq((await tun.ensureProdTunnel(project, null, { mode: 'real' })).method, 'skipped', 'every account paused → skipped');
+    eq((await tun.prodTunnelStatus(pid, { fresh: true })).state, 'paused', 'every account paused → status paused (chip renders nothing)');
   } finally {
     await q(`DELETE FROM provider_token WHERE project_id=$1`, [pid]).catch(() => {});
     await q(`DELETE FROM container WHERE project_id=$1`, [pid]).catch(() => {});
@@ -200,6 +224,73 @@ console.log('\n── E. shipgate wiring ──');
   ok(/results\.find\(\(r\) => !r\.ok && !r\.nonfatal\)/.test(sg), 'a nonfatal step is never the ship\'s failure reason');
   const ui = read('web/src/ProjectSetup.jsx');
   ok(ui.includes('p.prod_tunnel'), 'the Providers panel says where the token goes');
+}
+
+// ── F. online? — parser, verdict, words, chip ────────────────────────────────
+console.log('\n── F. is the tunnel ONLINE — parser, verdict, words, the chip ──');
+{
+  const L = (x) => x.join('\n');
+  const c1 = tun.tunnelConnectionsFromLog(L([
+    'INF Registered tunnel connection connIndex=0 location=ams01',
+    'INF Registered tunnel connection connIndex=1 location=ams01',
+    'INF Unregistered tunnel connection connIndex=1',
+  ]));
+  ok(c1.connections === 1 && c1.locations.join() === 'ams01', 'register/unregister replays to 1 live connection');
+  const c2 = tun.tunnelConnectionsFromLog(L([
+    'INF Registered tunnel connection connIndex=0 location=ams01',
+    'ERR Register tunnel error from server side error="Unauthorized: Invalid tunnel secret"',
+  ]));
+  ok(c2.connections === 0 && /Invalid tunnel secret/.test(c2.lastError), 'an auth error clears connections and is kept as the reason');
+  eq(tun.tunnelConnectionsFromLog('').connections, 0, 'an empty log is 0 connections');
+
+  const fp = tun.tokenFingerprint(TOKEN);
+  const mine = { labels: { 'zeehive.tunnel': 'managed', 'zeehive.tunnel_fp': fp } };
+  eq(tun.tunnelVerdict({ token: null, paused: false }).state, 'not-configured', 'no token → not-configured');
+  eq(tun.tunnelVerdict({ token: TOKEN, existing: null, container: 'x' }).state, 'not-started', 'no container → not-started');
+  eq(tun.tunnelVerdict({ token: TOKEN, existing: mine, running: false }).state, 'stopped', 'stopped');
+  eq(tun.tunnelVerdict({ token: TOKEN, existing: mine, running: true, log: 'INF Registered tunnel connection connIndex=0' }).state,
+     'online', 'running + registered → online');
+  eq(tun.tunnelVerdict({ token: TOKEN, existing: { labels: {} }, running: true }).state, 'refused', 'foreign → refused');
+  ok(tun.tunnelVerdict({ token: T(undefined, 'b2xkLW9sZC1vbGQtb2xkLW9sZC1vbGQtb2xk'), existing: mine, running: true,
+     log: 'INF Registered tunnel connection connIndex=0' }).stale_token === true, 'an older token is flagged stale');
+
+  const W = await import('../web/src/tunnelStatus.js');
+  eq(W.tunnelStatusWord({ state: 'not-configured' }), null, 'no token → no chip at all');
+  eq(W.tunnelStatusWord({ state: 'paused' }), null, 'paused → no chip');
+  const won = W.tunnelStatusWord({ state: 'online', connections: 2, locations: ['ams01'] });
+  ok(won.chip === 'tunnel: online' && won.action === false, 'online → "tunnel: online", no ↻');
+  for (const st of ['not-started', 'connecting', 'stopped', 'unknown']) {
+    ok(W.tunnelStatusWord({ state: st }).action === true, `${st} → offers the ↻`);
+  }
+  ok(W.tunnelStatusWord({ state: 'refused' }).action === false, 'refused → no ↻ (a container we did not start is a human\'s call)');
+
+  const { buildSync } = await import('esbuild');
+  const { createRequire } = await import('node:module');
+  const require_ = createRequire(import.meta.url);
+  const out = 'web/src/.tunnelstatus.test-build.mjs';
+  let S;
+  try {
+    buildSync({ entryPoints: ['web/src/TunnelStatus.jsx'], outfile: out, bundle: true, format: 'esm',
+      platform: 'browser', jsx: 'automatic', external: ['react', 'react-dom'],
+      define: { 'import.meta.env.BASE_URL': '"/"' } });
+    S = await import('../' + out);
+  } finally { rmSync(join(ROOT, out), { force: true }); }
+  const React = require_('react');
+  const { renderToStaticMarkup } = require_('react-dom/server');
+  const html = (st) => renderToStaticMarkup(React.createElement(S.TunnelStatusChipBody, { status: st, onStart: () => {} }));
+  eq(html({ state: 'not-configured' }), '', 'renders nothing without a token');
+  ok(/tunnel: online/.test(html({ state: 'online', connections: 1 })) && !/tunnel-start/.test(html({ state: 'online', connections: 1 })),
+     'online renders the word and no button');
+  ok(/data-testid="tunnel-start"/.test(html({ state: 'not-started', container: 'z' })), 'not-started renders the ↻ button');
+  ok(/data-testid="tunnel-start"/.test(html({ state: 'stopped' })) && /tunnel_down/.test(html({ state: 'stopped' })), 'down is loud and offers ↻');
+
+  const app = read('web/src/App.jsx');
+  ok(/<TunnelStatusChip projectId=/.test(app), 'the chip sits in the console status line');
+  const routes = read('server/src/api/routes.js');
+  ok(/router\.get\('\/projects\/:id\/tunnel-status'/.test(routes) && /router\.post\('\/projects\/:id\/tunnel-start'/.test(routes),
+     'GET /tunnel-status and POST /tunnel-start are routed');
+  ok(/SHIP_MODE === 'simulate' \? 'simulate' : 'real'/.test(routes.slice(routes.indexOf("'/projects/:id/tunnel-start'"))),
+     'tunnel-start honours SHIP_MODE=simulate (a nested queenzee plans only)');
 }
 
 console.log(fail ? `\n✗ ${fail} failed` : '\n✓ all passed');

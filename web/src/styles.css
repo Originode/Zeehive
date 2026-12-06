@@ -747,6 +747,11 @@ a.cbox:hover { border-color: var(--accent); }
    grey ones is scanned past — an inverse-video danger pill is not. It is always rendered, so a
    human never has to already suspect the mesh to learn it is gone; not-set-up stays quiet (that
    state is a decision, not a fault) and an unreadable status stays muted (never a false MESH DOWN). */
+.statusline .tunnel-status { font-size: 14px; }
+.statusline .tunnel-status.tunnel_ok { color: var(--up); }
+.statusline .tunnel-status.tunnel_warn, .statusline .tunnel-status.tunnel_unknown { color: var(--amber, #d4a017); }
+.statusline .tunnel-status.tunnel_down { color: var(--danger, #c44); font-weight: 600; }
+.statusline .tunnel-status .tunnel-start { margin-left: 4px; padding: 0 5px; font-size: 13px; line-height: 1.3; cursor: pointer; }
 .statusline .mesh-status { font-size: 14px; }
 .statusline .mesh-status.mesh_not_set_up { color: var(--muted); }
 .statusline .mesh-status.mesh_not_set_up:hover { color: var(--text); }

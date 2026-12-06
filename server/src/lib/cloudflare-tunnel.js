@@ -14,7 +14,7 @@
 // Idempotent by construction: the container carries a FINGERPRINT label of the token (a sha256
 // prefix — never the token), so a ship with the same token leaves a running tunnel alone, a rotated
 // token replaces it, and a container of that name that ZEEHIVE did not make is never touched.
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { q, one } from '../db/pool.js';
 import { cleanGitEnv } from './git.js';
@@ -112,13 +112,18 @@ export async function activeTunnelToken(projectId, { touch = false } = {}) {
   return row?.token || null;
 }
 
+// Async on purpose: the console's ↻ calls this inside a request, and a sync spawn would freeze the
+// whole server for as long as an image pull takes.
 function docker(args, { env = {}, timeout = 60000 } = {}) {
-  const r = spawnSync('docker', args, { encoding: 'utf8', timeout, windowsHide: true, env: cleanGitEnv(env) });
-  return { status: r.status, out: (r.stdout || '').trim(), err: (r.stderr || r.error?.message || '').trim() };
+  return new Promise((res) => {
+    execFile('docker', args, { encoding: 'utf8', timeout, windowsHide: true, env: cleanGitEnv(env), maxBuffer: 4 << 20 },
+      (err, stdout, stderr) => res({ status: err ? (typeof err.code === 'number' ? err.code : 1) : 0,
+        out: (stdout || '').trim(), err: (stderr || err?.message || '').trim() }));
+  });
 }
 
-function inspectContainer(ctx, name) {
-  const r = docker([...(ctx ? ['--context', ctx] : []), 'inspect', '--type', 'container', name], { timeout: 30000 });
+async function inspectContainer(ctx, name) {
+  const r = await docker([...(ctx ? ['--context', ctx] : []), 'inspect', '--type', 'container', name], { timeout: 30000 });
   if (r.status !== 0) {
     if (/no such (object|container)/i.test(r.err)) return { existing: null };
     return { error: `docker inspect ${name} failed: ${r.err.slice(-300)}` };
@@ -156,17 +161,17 @@ export async function ensureProdTunnel(project, site = null, { mode = 'real' } =
         log: `SHIP_MODE=simulate: would ensure ${name} on ${s.docker_ctx}${network ? ` (network ${network})` : ''} — `
           + `docker ${tunnelRunArgs({ ctx: s.docker_ctx, name, network, project, site: s, fp }).join(' ')}` };
     }
-    const seen = inspectContainer(s.docker_ctx, name);
+    const seen = await inspectContainer(s.docker_ctx, name);
     if (seen.error) return { ...step, ok: false, method: 'failed', error: seen.error };
     const plan = planTunnel({ token, existing: seen.existing });
     if (plan.action === 'keep') return { ...step, method: 'kept', log: `${name} already running with the connected token` };
     if (plan.action === 'refuse') return { ...step, ok: false, method: 'refused', error: `${name}: ${plan.reason}` };
     const lines = [];
     if (plan.action === 'replace') {
-      const rm = docker(['--context', s.docker_ctx, 'rm', '-f', name], { timeout: 60000 });
+      const rm = await docker(['--context', s.docker_ctx, 'rm', '-f', name], { timeout: 60000 });
       lines.push(`replace (${plan.reason}): docker rm -f ${name} → ${rm.status === 0 ? 'ok' : rm.err.slice(-200)}`);
     }
-    const run = docker(tunnelRunArgs({ ctx: s.docker_ctx, name, network, project, site: s, fp: plan.fp }),
+    const run = await docker(tunnelRunArgs({ ctx: s.docker_ctx, name, network, project, site: s, fp: plan.fp }),
       { env: { TUNNEL_TOKEN: token }, timeout: 180000 });
     if (run.status !== 0) {
       return { ...step, ok: false, method: 'failed', log: lines.join('\n'),
@@ -181,4 +186,94 @@ export async function ensureProdTunnel(project, site = null, { mode = 'real' } =
   } catch (e) {
     return { ...step, ok: false, method: 'failed', error: `tunnel step error: ${e.message}` };
   }
+}
+
+// ── IS THE TUNNEL ONLINE? — the console's status-line chip (web/src/TunnelStatus.jsx) ─────────────
+//
+// cloudflared keeps up to four connections to Cloudflare's edge and logs each one:
+//   INF Registered tunnel connection connIndex=0 connection=… location=ams01 protocol=quic
+//   INF Unregistered tunnel connection connIndex=0 …
+//   ERR … Unauthorized: Invalid tunnel secret          (a bad / revoked token)
+// PURE: replay a log tail and count the connIndexes still registered at the end. ≥1 = ONLINE (the
+// edge can reach this container). That is the whole claim — whether a public hostname ROUTES to it
+// is configured in the Cloudflare dashboard and is not visible from here.
+export function tunnelConnectionsFromLog(text) {
+  const live = new Map();          // connIndex → location
+  let lastError = null;
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const idx = (line.match(/connIndex=(\d+)/) || [])[1];
+    if (/Registered tunnel connection/.test(line) && !/Unregistered/.test(line) && idx != null) {
+      live.set(idx, (line.match(/location=(\S+)/) || [])[1] || null);
+      lastError = null;
+    } else if (/Unregistered tunnel connection/.test(line) && idx != null) {
+      live.delete(idx);
+    } else if (/\b(ERR|error=)/.test(line)) {
+      lastError = line.replace(/^\S+Z\s+/, '').slice(0, 300);
+      if (/Unauthorized|Invalid tunnel secret|tunnel not found/i.test(line)) live.clear();
+    }
+  }
+  return { connections: live.size, locations: [...new Set([...live.values()].filter(Boolean))], lastError };
+}
+
+// PURE: the verdict the chip renders. state ∈ not-configured | paused | not-started | stopped |
+// connecting | online | refused | unknown.
+export function tunnelVerdict({ token, paused, container, existing, running, log, error }) {
+  if (error) return { state: 'unknown', container, error };
+  if (!token) return { state: paused ? 'paused' : 'not-configured', container: null };
+  if (!existing) return { state: 'not-started', container };
+  const labels = existing.labels || {};
+  if (labels[MANAGED_LABEL] !== 'managed') return { state: 'refused', container };
+  if (labels[FINGERPRINT_LABEL] !== tokenFingerprint(token)) {
+    // a running tunnel on an OLDER token still says what it is — the next ship replaces it
+    const c = tunnelConnectionsFromLog(log);
+    return { state: running && c.connections ? 'online' : (running ? 'connecting' : 'stopped'),
+             container, ...c, stale_token: true };
+  }
+  if (!running) return { state: 'stopped', container };
+  const c = tunnelConnectionsFromLog(log);
+  return { state: c.connections > 0 ? 'online' : 'connecting', container, ...c };
+}
+
+const statusCache = new Map();     // projectId → { at, value } — the chip polls; docker is not asked more than this
+const STATUS_TTL_MS = 20_000;
+
+// I/O: read the prod tunnel's state for one project. Never throws.
+export async function prodTunnelStatus(projectId, { fresh = false } = {}) {
+  const hit = statusCache.get(projectId);
+  if (!fresh && hit && Date.now() - hit.at < STATUS_TTL_MS) return hit.value;
+  let value;
+  try {
+    const token = await activeTunnelToken(projectId);
+    const anyRow = token ? true : !!(await one(
+      `SELECT 1 FROM provider_token WHERE project_id=$1 AND provider='cloudflare' LIMIT 1`, [projectId]));
+    const project = await one(`SELECT id, name FROM project WHERE id=$1`, [projectId]);
+    const site = await resolveSite(projectId, 'prod');
+    const container = project && site ? tunnelContainerName(project, site) : null;
+    if (!token) value = tunnelVerdict({ token: null, paused: anyRow });
+    else if (!site?.docker_ctx) value = { state: 'unknown', container, error: 'no prod docker context for this project' };
+    else {
+      const ins = await docker(['--context', site.docker_ctx, 'inspect', '--type', 'container', container], { timeout: 20000 });
+      if (ins.status !== 0 && !/no such (object|container)/i.test(ins.err)) {
+        value = tunnelVerdict({ error: `docker inspect failed: ${ins.err.trim().slice(-200)}`, container });
+      } else if (ins.status !== 0) {
+        value = tunnelVerdict({ token, container, existing: null });
+      } else {
+        const c = JSON.parse(ins.out)[0] || {};
+        const running = !!c.State?.Running;
+        const logs = running
+          ? await docker(['--context', site.docker_ctx, 'logs', '--tail', '400', container], { timeout: 20000 })
+          : { out: '', err: '' };
+        value = tunnelVerdict({ token, container, running,
+          existing: { labels: c.Config?.Labels || {} }, log: `${logs.out}\n${logs.err}` });
+      }
+    }
+    value.site = site?.key || null;
+  } catch (e) {
+    value = { state: 'unknown', error: e.message };
+  }
+  value.checked_at = new Date().toISOString();
+  statusCache.set(projectId, { at: Date.now(), value });
+  return value;
 }

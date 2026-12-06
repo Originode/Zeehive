@@ -54,6 +54,7 @@ import { nick } from './nick.js';
 import { ContainerMenu, isBusy } from './Container.jsx';
 import MachineMatrix from './Machines.jsx';
 import MeshStatusChip from './MeshStatus.jsx';
+import TunnelStatusChip from './TunnelStatus.jsx';
 import ZeeTerminal, { ContainerTerminal } from './ZeeTerminal.jsx';
 // a zee's badge: the AI PROVIDER's coin, wearing its harness (the honeycomb draws the same thing)
 import FleetPause from './FleetPause.jsx';
@@ -2103,6 +2104,9 @@ export default function App() {
             panel — the surface that configures and stands the plane up. */}
         <MeshStatusChip machines={fleet.machines}
                         onOpenMesh={(key) => setMeshFocus((f) => ({ key, n: (f?.n || 0) + 1 }))} />
+        {/* PROD CLOUDFLARE TUNNEL — online? (TunnelStatus.jsx). Nothing until a token is connected in
+            Project setup → Providers; when configured but not online, a ↻ checks again / starts it. */}
+        <TunnelStatusChip projectId={projectId || project.id} />
 
         {/* FLEET-CUMULATIVE BURN — spend only (tokens + $). Remaining provider quotas are the
             SEPARATE "limits" chip below — deliberately not mixed, so the two questions stay clear. */}

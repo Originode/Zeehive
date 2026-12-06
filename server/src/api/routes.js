@@ -8,6 +8,7 @@ import { getTimeline, getDiffs } from '../lib/timeline.js';
 import { deliveryTelemetry } from '../lib/delivery-telemetry.js';
 import { xellPatch, landRequestPatch, xourcePatch } from '../lib/diffview.js';
 import { recentLogs, logline } from '../lib/logbus.js';
+import { ensureProdTunnel, prodTunnelStatus } from '../lib/cloudflare-tunnel.js';
 import { listCxellDir, readCxellFile, downloadCxellFile, contentDisposition } from '../lib/cxell-fs.js';
 import { listContainerDir, readContainerFile, downloadContainerFile } from '../lib/container-fs.js';
 import { bus, broadcast, activityFanout } from '../lib/events.js';
@@ -1009,6 +1010,26 @@ router.get('/projects/:id/tokens', async (req, res) => {
 router.get('/projects/:id/provider-limits', async (req, res) => {
   try { res.json({ ok: true, project_id: req.params.id, providers: await providerLimits(req.params.id) }); }
   catch (err) { res.status(503).json({ error: `provider limits unavailable: ${err.message}` }); }
+});
+// IS THE PROD CLOUDFLARE TUNNEL ONLINE? (lib/cloudflare-tunnel.js prodTunnelStatus) — the console's
+// status-line chip polls this. Read-only: docker inspect + a log tail of the tunnel container, cached
+// server-side for 20s. Never 5xx on a docker fault — that IS a verdict (state 'unknown').
+router.get('/projects/:id/tunnel-status', async (req, res) => {
+  try { res.json(await prodTunnelStatus(await resolveProjectParam(req.params.id), { fresh: req.query.fresh === '1' })); }
+  catch (err) { res.status(projectErrorStatus(err)).json({ error: err.message }); }
+});
+// START / REPAIR IT NOW — the same ensureProdTunnel step every ship runs, on a human's click in the
+// console (the chip's ↻ when a configured tunnel is not online), so testing a token does not need a
+// deploy. Idempotent: a healthy tunnel is KEPT, a foreign same-named container is never touched, and
+// SHIP_MODE=simulate (every nested queenzee) plans only. Answers the step plus a FRESH status.
+router.post('/projects/:id/tunnel-start', async (req, res) => {
+  try {
+    const projectId = await resolveProjectParam(req.params.id);
+    const project = await one('SELECT * FROM project WHERE id=$1', [projectId]);
+    const step = await ensureProdTunnel(project, null, { mode: process.env.SHIP_MODE === 'simulate' ? 'simulate' : 'real' });
+    logline('tunnel', `${project.name}: ${step.method}${step.container ? ` ${step.container}` : ''}${step.error ? ` — ${step.error}` : ''} (console)`);
+    res.json({ step, status: await prodTunnelStatus(projectId, { fresh: true }) });
+  } catch (err) { res.status(projectErrorStatus(err)).json({ error: err.message }); }
 });
 router.post('/projects/:id/tokens', async (req, res) => {
   try {

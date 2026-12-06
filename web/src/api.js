@@ -1645,3 +1645,8 @@ export async function dismissDoneSuggestion(id, by = 'human@console') {
   return data;
 }
 
+// THE PROD CLOUDFLARE TUNNEL (lib/cloudflare-tunnel.js) — the status-line chip's read, and its ↻:
+// start / repair the tunnel now (the same step every ship runs).
+export const getTunnelStatus = (projectId, { fresh = false } = {}) =>
+  siteCall(`/api/projects/${projectId}/tunnel-status${fresh ? '?fresh=1' : ''}`, 'GET');
+export const startTunnel = (projectId) => siteCall(`/api/projects/${projectId}/tunnel-start`, 'POST');
