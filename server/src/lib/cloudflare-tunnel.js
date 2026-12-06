@@ -23,6 +23,7 @@ import { resolveSite } from './sites.js';
 export const CLOUDFLARED_IMAGE = process.env.CLOUDFLARED_IMAGE || 'cloudflare/cloudflared:latest';
 export const MANAGED_LABEL = 'zeehive.tunnel';           // = 'managed' on every container we start
 export const FINGERPRINT_LABEL = 'zeehive.tunnel_fp';
+export const NETWORK_LABEL = 'zeehive.tunnel_net';       // the network it was started on ('' = docker default)
 
 // ── PURE: what a pasted tunnel token IS ─────────────────────────────────────────────────────────
 // A cloudflared tunnel token is base64 of {"a":<account tag>,"t":<tunnel id>,"s":<secret>}. The
@@ -69,7 +70,7 @@ export function tunnelContainerName(project, site) {
 
 // PURE: given the token and what is (or is not) running under the name, what to do.
 //   existing = null | { running, labels }
-export function planTunnel({ token, existing }) {
+export function planTunnel({ token, existing, network = null }) {
   if (!token) return { action: 'skip', reason: 'no Cloudflare token connected for this project' };
   const fp = tokenFingerprint(token);
   if (!existing) return { action: 'create', fp };
@@ -79,6 +80,11 @@ export function planTunnel({ token, existing }) {
       + 'it is left untouched; remove it, or set a different ingress container on the prod site' };
   }
   if (labels[FINGERPRINT_LABEL] !== fp) return { action: 'replace', fp, reason: 'the connected token changed' };
+  // A tunnel on the WRONG network cannot resolve the prod container names its routes use — the
+  // 2026-12-06 502 ("dial tcp [::1]:5180") was a tunnel started on docker's default bridge.
+  if ((labels[NETWORK_LABEL] || '') !== (network || '')) {
+    return { action: 'replace', fp, reason: `the prod server's network is ${network || 'the docker default'} — the tunnel is not on it` };
+  }
   if (!existing.running) return { action: 'replace', fp, reason: 'the tunnel container is not running' };
   return { action: 'keep', fp };
 }
@@ -93,6 +99,7 @@ export function tunnelRunArgs({ ctx, name, network, project, site, fp, image = C
     '-e', 'TUNNEL_TOKEN',
     '--label', `${MANAGED_LABEL}=managed`,
     '--label', `${FINGERPRINT_LABEL}=${fp}`,
+    '--label', `${NETWORK_LABEL}=${network || ''}`,
     '--label', `zeehive.project=${project?.name || ''}`,
     '--label', 'zeehive.role=infra',
     '--label', `zeehive.site=${site?.key || 'prod'}`,
@@ -134,6 +141,30 @@ async function inspectContainer(ctx, name) {
   } catch (e) { return { error: `docker inspect ${name}: unreadable answer (${e.message})` }; }
 }
 
+// THE NETWORK THE TUNNEL BELONGS ON — the prod server's: its row's network when it records one, else
+// the network that container is ACTUALLY attached to (a compose-made stack, Zeehive's own, leaves the
+// row's network NULL). Shared by the ensure step and the status read so they can never disagree.
+export async function prodServerNetwork(project, site, { mode = 'real' } = {}) {
+  const srv = await one(
+    `SELECT name, network FROM container WHERE project_id=$1 AND tier='prod' AND role='server'
+        AND ($2::uuid IS NULL OR site_id=$2::uuid OR site_id IS NULL)
+      ORDER BY (site_id IS NULL) LIMIT 1`, [project.id, site?.id || null]).catch(() => null);
+  if (srv?.network) return srv.network;
+  if (!srv?.name || mode !== 'real' || !site?.docker_ctx) return null;
+  return liveNetworkOf(site.docker_ctx, srv.name);
+}
+
+// The first user-defined network a running container is attached to (never the default 'bridge',
+// 'host' or 'none' — container names do not resolve there), or null.
+async function liveNetworkOf(ctx, name) {
+  const r = await docker(['--context', ctx, 'inspect', '--type', 'container', '--format', '{{json .NetworkSettings.Networks}}', name],
+    { timeout: 20000 });
+  if (r.status !== 0) return null;
+  try {
+    return Object.keys(JSON.parse(r.out) || {}).find((n) => !['bridge', 'host', 'none'].includes(n)) || null;
+  } catch { return null; }
+}
+
 // ENSURE the prod tunnel for one site. Never throws — the answer is a ship-results step:
 //   { role:'tunnel', ok, method, container, log, error?, nonfatal:true }
 // A tunnel fault never fails a ship (the build is what the human approved); it is reported on the
@@ -149,12 +180,8 @@ export async function ensureProdTunnel(project, site = null, { mode = 'real' } =
     }
     const name = tunnelContainerName(project, s);
     step.container = name;
-    // The prod SERVER's network, so the Cloudflare routes can address the server container by name.
-    const srv = await one(
-      `SELECT network FROM container WHERE project_id=$1 AND tier='prod' AND role='server'
-          AND ($2::uuid IS NULL OR site_id=$2::uuid OR site_id IS NULL)
-        ORDER BY (site_id IS NULL) LIMIT 1`, [project.id, s.id || null]).catch(() => null);
-    const network = srv?.network || null;
+    // The prod SERVER's network, so the Cloudflare routes can address prod containers by name.
+    const network = await prodServerNetwork(project, s, { mode });
     if (mode !== 'real') {
       const fp = tokenFingerprint(token);
       return { ...step, method: 'not-run-simulate',
@@ -163,7 +190,7 @@ export async function ensureProdTunnel(project, site = null, { mode = 'real' } =
     }
     const seen = await inspectContainer(s.docker_ctx, name);
     if (seen.error) return { ...step, ok: false, method: 'failed', error: seen.error };
-    const plan = planTunnel({ token, existing: seen.existing });
+    const plan = planTunnel({ token, existing: seen.existing, network });
     if (plan.action === 'keep') return { ...step, method: 'kept', log: `${name} already running with the connected token` };
     if (plan.action === 'refuse') return { ...step, ok: false, method: 'refused', error: `${name}: ${plan.reason}` };
     const lines = [];
@@ -219,7 +246,7 @@ export function tunnelConnectionsFromLog(text) {
 
 // PURE: the verdict the chip renders. state ∈ not-configured | paused | not-started | stopped |
 // connecting | online | refused | unknown.
-export function tunnelVerdict({ token, paused, container, existing, running, log, error }) {
+export function tunnelVerdict({ token, paused, container, existing, running, log, error, network = undefined }) {
   if (error) return { state: 'unknown', container, error };
   if (!token) return { state: paused ? 'paused' : 'not-configured', container: null };
   if (!existing) return { state: 'not-started', container };
@@ -233,7 +260,11 @@ export function tunnelVerdict({ token, paused, container, existing, running, log
   }
   if (!running) return { state: 'stopped', container };
   const c = tunnelConnectionsFromLog(log);
-  return { state: c.connections > 0 ? 'online' : 'connecting', container, ...c };
+  // Online but NOT on the prod server's network: the edge reaches it, the routes' container names do
+  // not resolve from it (→ Cloudflare 502). Says so, so the chip can offer the ↻ that moves it.
+  const wrongNet = network !== undefined && (labels[NETWORK_LABEL] || '') !== (network || '');
+  return { state: c.connections > 0 ? 'online' : 'connecting', container, ...c,
+           ...(wrongNet ? { wrong_network: true, network: network || null } : {}) };
 }
 
 const statusCache = new Map();     // projectId → { at, value } — the chip polls; docker is not asked more than this
@@ -265,7 +296,7 @@ export async function prodTunnelStatus(projectId, { fresh = false } = {}) {
         const logs = running
           ? await docker(['--context', site.docker_ctx, 'logs', '--tail', '400', container], { timeout: 20000 })
           : { out: '', err: '' };
-        value = tunnelVerdict({ token, container, running,
+        value = tunnelVerdict({ token, container, running, network: await prodServerNetwork(project, site),
           existing: { labels: c.Config?.Labels || {} }, log: `${logs.out}\n${logs.err}` });
       }
     }

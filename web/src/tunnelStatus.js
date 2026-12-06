@@ -4,6 +4,7 @@
 // it into a word, a reason and whether the ↻ (check again / start it now) belongs beside it.
 //
 //   online        → "tunnel: online"            calm green, no ↻
+//   online, wrong network → "tunnel: online · wrong network"  amber, ↻ (routes naming a container 502)
 //   connecting    → "tunnel: connecting…"        amber, ↻   (running, no edge connection yet)
 //   not-started   → "tunnel: not started"        amber, ↻   (token connected, no container yet)
 //   stopped       → "⚠ tunnel: down"             danger, ↻
@@ -18,6 +19,12 @@ export function tunnelStatusWord(s) {
   const err = s.lastError || s.error || null;
   switch (s.state) {
     case 'online':
+      if (s.wrong_network) {
+        return { kind: 'tunnel_warn', chip: 'tunnel: online · wrong network', action: true,
+          why: `cloudflared${name} is connected to Cloudflare but is not on the prod server's network`
+            + `${s.network ? ` (${s.network})` : ''}, so routes that name a prod container (http://<container>:<port>) `
+            + 'answer 502. ↻ restarts it on the right network.' };
+      }
       return { kind: 'tunnel_ok', chip: 'tunnel: online', action: false,
         why: `cloudflared${name} holds ${s.connections} connection(s) to Cloudflare`
           + `${s.locations?.length ? ` (${s.locations.join(', ')})` : ''}. Whether a public hostname routes to it is `

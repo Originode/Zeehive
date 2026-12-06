@@ -22,6 +22,9 @@
 //   E. wiring — shipgate calls it before the build loop and never lets it fail the ship.
 //   F. ONLINE? — the cloudflared log parser, the verdict, the chip's words, and the rendered chip:
 //      nothing without a token, a ↻ only when configured-but-not-online (and never on a foreign name).
+//   H. THE 2026-12-06 502: a compose-made prod server has NO network on its row, so the tunnel landed
+//      on docker's default bridge and `http://<container>:<port>` routes 502'd. Now it joins the
+//      server container's LIVE network, a tunnel on the wrong network is replaced, and the status says so.
 //   G. the status reader + POST /tunnel-start route logic against the same fake docker (logs too).
 //
 // Needs DATABASE_URL (a `zee db-sandbox --migrate` DSN is right). Cleans up its rows in a finally.
@@ -75,6 +78,10 @@ console.log('\n── A. parse / hint / plan / argv ──');
   eq(tun.planTunnel({ token: T(undefined, 'b3RoZXItc2VjcmV0LW90aGVyLXNlY3JldA=='), existing: { running: true, labels: managed } }).action,
      'replace', 'rotated token → replace');
   eq(tun.planTunnel({ token: TOKEN, existing: { running: true, labels: {} } }).action, 'refuse', 'foreign container → refuse');
+  eq(tun.planTunnel({ token: TOKEN, network: 'zeehive_default', existing: { running: true, labels: managed } }).action,
+     'replace', 'running on the default bridge while prod is on zeehive_default → replace');
+  eq(tun.planTunnel({ token: TOKEN, network: 'zeehive_default', existing: { running: true, labels: { ...managed, 'zeehive.tunnel_net': 'zeehive_default' } } }).action,
+     'keep', 'already on the right network → keep');
 
   const args = tun.tunnelRunArgs({ ctx: 'mardale-prod', name: 'x_cf', network: 'x_net', project: { name: 'x' }, site: { key: 'prod' }, fp });
   ok(!args.join(' ').includes(TOKEN), 'the token is never in the docker argv');
@@ -112,6 +119,7 @@ if (!process.env.DATABASE_URL) {
 const fs = require('fs');
 const a = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(logf)}, JSON.stringify({ a, tok: process.env.TUNNEL_TOKEN || null }) + '\\n');
+if (a.includes('--format')) { const nf = ${JSON.stringify(state)} + '.nets'; process.stdout.write(fs.existsSync(nf) ? fs.readFileSync(nf, 'utf8') : '{}'); process.exit(0); }
 if (a.includes('logs')) { const lf = ${JSON.stringify(state)} + '.log'; if (fs.existsSync(lf)) process.stderr.write(fs.readFileSync(lf, 'utf8')); process.exit(0); }
 const i = a.indexOf('inspect') >= 0 ? 'inspect' : a.indexOf('run') >= 0 ? 'run' : a.indexOf('rm') >= 0 ? 'rm' : null;
 if (i === 'inspect') {
@@ -199,6 +207,26 @@ process.exit(0);
     const cached = await tun.prodTunnelStatus(pid);
     eq(cached.checked_at, on.checked_at, 'a non-fresh read inside 20s is served from the cache');
     rmSync(state + '.log', { force: true });
+
+    console.log('\n── H. the 2026-12-06 502 — no network on the row → the server container\'s LIVE network ──');
+    await q(`UPDATE container SET network=NULL WHERE project_id=$1 AND role='server'`, [pid]);
+    writeFileSync(state + '.nets', JSON.stringify({ bridge: {}, zeehive_default: {} }));
+    eq(await tun.prodServerNetwork(project, { id: sid, docker_ctx: 'fake-ctx' }), 'zeehive_default',
+       'a NULL row network resolves to the live user network (never "bridge")');
+    const st = await tun.prodTunnelStatus(pid, { fresh: true });
+    ok(st.wrong_network === true && st.network === 'zeehive_default', 'the status flags the tunnel as on the wrong network');
+    const W = await import('../web/src/tunnelStatus.js');
+    const ww = W.tunnelStatusWord({ ...st, state: 'online' });
+    ok(/wrong network/.test(ww.chip) && ww.action === true, 'the chip says "wrong network" and offers ↻');
+    const runsBefore = calls().filter((c) => c.a.includes("run")).length;
+    const moved = await tun.ensureProdTunnel(project, null, { mode: 'real' });
+    eq(moved.method, 'replaced', '↻ / the next ship replaces it');
+    const lastRun = calls().filter((c) => c.a.includes('run')).pop();
+    ok(calls().filter((c) => c.a.includes('run')).length === runsBefore + 1 && lastRun.a.join(' ').includes('--network zeehive_default'),
+       'and re-runs it ON zeehive_default, labelled with that network');
+    eq((await tun.prodTunnelStatus(pid, { fresh: true })).wrong_network, undefined, 'after which the status no longer flags it');
+    eq((await tun.ensureProdTunnel(project, null, { mode: 'real' })).method, 'kept', 'and a further ship keeps it');
+    rmSync(state + '.nets', { force: true });
     for (const a of await q(`SELECT id FROM provider_token WHERE project_id=$1`, [pid])) {
       await setProviderAccountPaused(pid, a.id, true, { by: 'test' });
     }
