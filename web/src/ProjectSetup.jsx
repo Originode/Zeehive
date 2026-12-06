@@ -2730,6 +2730,14 @@ function TokensSection({ project, run, busy }) {
                 → cages as <span className="mono">{p.cage_env}</span>
               </span>
             )}
+            {/* An INFRA credential the queenzee itself uses (cloudflare): never in a cage — every ship
+                keeps the prod tunnel container running with it (lib/cloudflare-tunnel.js). */}
+            {p.prod_tunnel && (
+              <span className="pc" data-testid={`provider-prod-tunnel-${p.provider}`}
+                    title="On every ship to production the queenzee keeps a cloudflared container running on the prod site's docker context, on the prod server's network, with the newest active token. It never enters a cage. Pause the account to stop managing it.">
+                → runs the prod tunnel on every ship
+              </span>
+            )}
             {p.dispatch && (<>
             <span className="pc" title="When a xell's spend on this provider exceeds this amount (USD), its hexagon shows an over-budget alert.">
               alert $

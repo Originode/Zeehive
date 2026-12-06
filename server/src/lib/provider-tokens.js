@@ -11,6 +11,7 @@ import { logline } from './logbus.js';
 // test/cxell-cli-drift.test.mjs exists to catch). One direction only: cxell-runtimes.js imports
 // nothing from here, so there is no cycle.
 import { runtimeKeyForProvider, adapterFor, grokSessionCredential } from './cxell-runtimes.js';
+import { parseTunnelToken, tunnelTokenHint } from './cloudflare-tunnel.js';
 
 // provider TYPE registry — how to obtain a token of each type and what a valid one looks like.
 // UI copy lives here too so the console renders new provider types without a client change.
@@ -139,6 +140,25 @@ export const PROVIDERS = {
     placeholder: 'an Expo access token',
     steps: 'On expo.dev → account Settings → Access tokens, create a token (a robot user\'s token keeps it off a person\'s login). Paste it below; it is stored only in the meta-DB and injected into every cage of this project as EXPO_TOKEN, so eas build / eas update / npx expo run non-interactively.',
     valid: (t) => /^[A-Za-z0-9_-]{20,}$/.test(t) && !/^sk-ant-/.test(t) && !/^(gh[opus]_|github_pat_)/.test(t),
+  },
+  // CLOUDFLARE — an INFRA credential like github (no dispatch, no cage): a remotely-managed tunnel's
+  // TOKEN, and the queenzee runs `cloudflared tunnel run` with it beside the PRODUCTION stack on every
+  // real ship (lib/cloudflare-tunnel.js ensureProdTunnel, called from shipgate runShipBody). It never
+  // reaches a cage: a zee has no business holding the credential that publishes production.
+  // `prod_tunnel` is the read-model flag the console uses to say where it goes.
+  cloudflare: {
+    key: 'cloudflare',
+    label: 'Cloudflare Tunnel',
+    prod_tunnel: true,
+    // Its token is base64 JSON — a shape no other paste box accepts — but it asserts nothing about
+    // vendors either (same rule as expo): attribution stays signature-or-unique-shape.
+    attributable: false,
+    command: 'https://one.dash.cloudflare.com → Networks → Tunnels → Create a tunnel → Cloudflared → Docker',
+    placeholder: 'eyJhIjoi…  — or paste the whole install command; the token is taken from it',
+    steps: 'In Cloudflare Zero Trust create a cloudflared tunnel and choose Docker: the page shows a `docker run cloudflare/cloudflared … --token eyJ…` command. Paste it (or just the token) below; it is stored only in the meta-DB and never enters a cage. Then add the tunnel\'s Public Hostnames in the dashboard, pointing at the prod server CONTAINER by name (e.g. http://<prod server container>:<port>). On every ship the queenzee keeps a cloudflared container running on the prod site\'s docker context, on the prod server\'s network, with this token. Pause the account to stop managing it.',
+    valid: (t) => !!parseTunnelToken(t),
+    normalize: (t) => parseTunnelToken(t)?.token || t,
+    hint: (t) => tunnelTokenHint(t),
   },
   github: {
     key: 'github',
@@ -307,6 +327,7 @@ export async function listProviderTokens(projectId) {
       placeholder: p.placeholder || null,   // the SHAPE to paste — console copy, so it stays here
       dispatch: !!p.dispatch,   // can a zee run on it? (github: no — infra credential)
       cage_env: p.cage?.env || null,   // a TOOL credential: the vendor var every cage gets (expo → EXPO_TOKEN)
+      prod_tunnel: !!p.prod_tunnel,    // an INFRA credential the queenzee runs the prod tunnel with (cloudflare)
       connected: accounts.length > 0,
       accounts,
       // spend-alert threshold (USD) for ONE xell on THIS provider — migration 206, set in the
