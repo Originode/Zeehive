@@ -60,6 +60,7 @@ import { probeRemote } from '../lib/remote-git.js';
 import { listHostMounts, mountHostFolder } from '../lib/self-mount.js';
 import { config } from '../config.js';
 import { listSites, createSite, updateSite, deleteSite, listDockerContexts } from '../lib/sites.js';
+import { ingressStatusForSite } from '../lib/ingress-status.js';
 import { resolveProjectId } from '../lib/project-resolve.js';
 import { listProviderTokens, providerLimits, setProviderToken, addProviderToken, deleteProviderToken,
          deleteProviderAccount, setProviderAccountPaused, setProviderAlertAmount } from '../lib/provider-tokens.js';
@@ -979,6 +980,21 @@ router.patch('/sites/:id', async (req, res) => {
 router.delete('/sites/:id', async (req, res) => {
   try { res.json(await deleteSite(req.params.id, req.query.force === '1')); }
   catch (err) { res.status(409).json({ error: err.message }); }
+});
+
+// ── is this site actually reachable at the hostnames it claims? (lib/ingress-status.js) ──────
+// A site's ingress is CONFIG — a hostname typed into a form. This DIALS it: every hostname in
+// `ingress.domains` (plus `public_url`), classified against the site's own `ingress.origin_url` as
+// the control, so the one green verdict means "answered AND served the same build as production".
+// Read-only, opens no gate, never throws for an outcome: a hostname that does not resolve is a
+// verdict ('no-dns'), not a 500. The failure it exists for: "tunnel online" while no DNS record
+// points at the tunnel, and a route whose origin names a `localhost` the tunnel cannot reach.
+router.get('/sites/:id/ingress-status', async (req, res) => {
+  try {
+    const site = await one(`SELECT * FROM deploy_site WHERE id=$1`, [req.params.id]);
+    if (!site) return res.status(404).json({ error: 'site not found' });
+    res.json(await ingressStatusForSite(site));
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 
 // ── discover & adopt a site's running stack (generalised self-onboard) ────────

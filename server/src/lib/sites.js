@@ -45,6 +45,25 @@ function validate(body, { partial = false } = {}) {
     else if (body.ingress.kind && !INGRESS_KINDS.includes(body.ingress.kind)) {
       errs.push(`ingress.kind must be one of: ${INGRESS_KINDS.join(', ')}`);
     }
+    // The hostnames this site CLAIMS (one provider, many subdomains) and the local origin a
+    // tunnel/proxy forwards to. The origin doubles as the reachability probe's CONTROL
+    // (lib/ingress-status.js): without it, an answering hostname can only ever be reported
+    // 'answered-unverified', never green.
+    if (body.ingress.domains !== undefined && body.ingress.domains !== null) {
+      if (!Array.isArray(body.ingress.domains)) errs.push('ingress.domains must be an array of hostnames');
+      else for (const d of body.ingress.domains) {
+        const h = typeof d === 'string' ? d : d?.host;
+        if (typeof h !== 'string' || !/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i.test(h.trim())) {
+          errs.push(`ingress.domains: '${typeof h === 'string' ? h : JSON.stringify(d)}' is not a hostname (e.g. app.example.com)`);
+        }
+      }
+    }
+    if (body.ingress.origin_url !== undefined && body.ingress.origin_url !== null
+        && String(body.ingress.origin_url).trim() !== '') {
+      if (!/^https?:\/\/[^\s]+$/i.test(String(body.ingress.origin_url).trim())) {
+        errs.push(`ingress.origin_url '${body.ingress.origin_url}' is not an http(s) URL`);
+      }
+    }
   }
   if (errs.length) throw new Error(errs.join('; '));
 }

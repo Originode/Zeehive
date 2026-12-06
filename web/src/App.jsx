@@ -55,6 +55,7 @@ import { ContainerMenu, isBusy } from './Container.jsx';
 import MachineMatrix from './Machines.jsx';
 import MeshStatusChip from './MeshStatus.jsx';
 import TunnelStatusChip from './TunnelStatus.jsx';
+import IngressStatusChip from './IngressStatus.jsx';
 import ZeeTerminal, { ContainerTerminal } from './ZeeTerminal.jsx';
 // a zee's badge: the AI PROVIDER's coin, wearing its harness (the honeycomb draws the same thing)
 import FleetPause from './FleetPause.jsx';
@@ -2107,6 +2108,17 @@ export default function App() {
         {/* PROD CLOUDFLARE TUNNEL — online? (TunnelStatus.jsx). Nothing until a token is connected in
             Project setup → Providers; when configured but not online, a ↻ checks again / starts it. */}
         <TunnelStatusChip projectId={projectId || project.id} />
+
+        {/* PUBLIC REACHABILITY — the OTHER HALF of the tunnel chip above, and the only chip that
+            asks its question from OUTSIDE: does production answer at the hostnames
+            it claims, and is what answers actually our build? A configured tunnel told the console
+            nothing until this existed (live 2026-09-24: "tunnel online", no DNS record, route
+            origin pointing at a localhost the tunnel container never shared with the webapp). Loud
+            only when a CLAIMED hostname is demonstrably not serving production; a LAN site with no
+            domains, and a read that failed, both stay quiet (IngressStatus.jsx / ingressStatus.js).
+            Click-through opens the project's setup, where ingress is configured. */}
+        <IngressStatusChip projectId={projectId}
+                           onOpenSite={() => setShowSetup(true)} />
 
         {/* FLEET-CUMULATIVE BURN — spend only (tokens + $). Remaining provider quotas are the
             SEPARATE "limits" chip below — deliberately not mixed, so the two questions stay clear. */}

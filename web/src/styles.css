@@ -763,6 +763,20 @@ a.cbox:hover { border-color: var(--accent); }
   padding: 1px 10px; font-weight: 700; letter-spacing: .02em; text-decoration: none;
   animation: mesh-down-pulse 2s ease-in-out infinite; }
 @keyframes mesh-down-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .72; } }
+/* PUBLIC REACHABILITY chip — the same treatment as the mesh chip, deliberately: the two answer the
+   same class of question (is our own infrastructure answering?), so a human learns one visual rule.
+   The loud state reuses mesh-down-pulse rather than inventing a second alarm animation. */
+.statusline .ingress-status { font-size: 14px; }
+.statusline .ingress-status.ingress_none { color: var(--muted); }
+.statusline .ingress-status.ingress_none:hover { color: var(--text); }
+.statusline .ingress-status.ingress_ok { color: var(--up); }
+.statusline .ingress-status.ingress_unverified,
+.statusline .ingress-status.ingress_unknown { color: var(--amber, #d4a017); }
+.statusline .ingress-status:hover { text-decoration: underline; }
+.statusline .ingress-status.loud {
+  color: #fff; background: var(--down); border: 1px solid var(--down); border-radius: 20px;
+  padding: 1px 10px; font-weight: 700; letter-spacing: .02em; text-decoration: none;
+  animation: mesh-down-pulse 2s ease-in-out infinite; }
 .statusline .providerlimits-name { color: var(--muted); font-size: 12px; }
 /* Project setup: remaining limit next to each provider account. */
 .token-usage-limit {

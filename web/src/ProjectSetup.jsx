@@ -1944,6 +1944,11 @@ function SiteEditor({ site, run, busy }) {
     docker_endpoint: site.docker_endpoint || '',
     kind: site.ingress?.kind || 'lan', public_url: site.ingress?.public_url || '',
     provider_container: site.ingress?.provider_container || '', notes: site.ingress?.notes || '',
+    // The hostnames this site serves, edited as ONE TEXT (one per line) rather than a row
+    // builder: a tunnel's subdomain list is pasted far more often than it is typed, and the
+    // server validates each hostname by name on save.
+    domains: (site.ingress?.domains || []).map((d) => (typeof d === 'string' ? d : d?.host)).filter(Boolean).join('\n'),
+    origin_url: site.ingress?.origin_url || '',
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const save = () => run(() => updateSite(site.id, {
@@ -1953,6 +1958,11 @@ function SiteEditor({ site, run, busy }) {
       ...(site.ingress || {}), kind: f.kind,
       public_url: f.public_url.trim() || undefined,
       provider_container: f.provider_container.trim() || undefined,
+      // Split on newlines OR commas so a pasted list works either way; an empty list is sent as
+      // undefined (absent), never [] — the probe reads 'no domains' from absence.
+      domains: f.domains.split(/[\n,]+/).map((d) => d.trim()).filter(Boolean).length
+        ? f.domains.split(/[\n,]+/).map((d) => d.trim()).filter(Boolean) : undefined,
+      origin_url: f.origin_url.trim() || undefined,
       notes: f.notes.trim() || undefined,
     },
   }));
@@ -1986,6 +1996,17 @@ function SiteEditor({ site, run, busy }) {
             </select>
           </label>
           <label>Public URL / DNS<input value={f.public_url} onChange={set('public_url')} placeholder="https://app.example.com" /></label>
+          {/* The hostnames this provider serves, and the ORIGIN it forwards to. The origin is not
+              decoration: it is the CONTROL the reachability probe compares a public reply against,
+              so without it an answering hostname can only ever read "unverified", never green.
+              It is also the field that fixes the commonest tunnel fault — a route pointing at a
+              `localhost` the tunnel container does not share with the app. */}
+          <label>Domains / subdomains <span className="pc">(one per line — every one is dialled)</span>
+            <textarea rows={3} value={f.domains} onChange={set('domains')}
+                      placeholder={'app.example.com\nconsole.example.com'} /></label>
+          <label>Origin URL <span className="pc">(what the tunnel/proxy forwards to — and the probe's control)</span>
+            <input value={f.origin_url} onChange={set('origin_url')} placeholder="http://10.1.0.15:5180"
+                   title="The address that actually serves the app, reachable FROM WHERE THE TUNNEL RUNS. A cloudflared container resolves localhost to itself, not to the host — and not at all to a service on another machine, so use the host:port that answers from there." /></label>
           <label>Ingress container <span className="pc">(the tunnel/proxy/wg container, if in docker)</span>
             <input value={f.provider_container} onChange={set('provider_container')} placeholder="cloudflare_tunnel" /></label>
           <label>Notes<input value={f.notes} onChange={set('notes')} placeholder="e.g. WebRTC media needs TURN — doesn't traverse the tunnel" /></label>
