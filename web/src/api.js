@@ -920,6 +920,12 @@ export const putMeshConfig = (machineId, body) =>
 export const getMeshStatus = (machineId) =>
   fetch(`/api/machines/${machineId}/mesh-status`).then((r) => jsonOrThrow(r, 'read mesh status'));
 
+// A deploy site's PUBLIC reachability, dialled server-side (lib/ingress-status.js): every hostname
+// in its ingress config, classified against the site's own origin URL as the control — so the one
+// green verdict means "answered AND served the same build as production". Read-only.
+export const getIngressStatus = (siteId) =>
+  fetch(`/api/sites/${siteId}/ingress-status`).then((r) => jsonOrThrow(r, 'read ingress status'));
+
 // ── device xhips (035): mobile devices as a container role ────────────────────
 // The registered SHARED (physical) devices for a project — the pool a xell links from.
 export async function getDevices(projectId) {

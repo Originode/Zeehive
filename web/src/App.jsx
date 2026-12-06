@@ -53,6 +53,7 @@ import { nick } from './nick.js';
 import { ContainerMenu, isBusy } from './Container.jsx';
 import MachineMatrix from './Machines.jsx';
 import MeshStatusChip from './MeshStatus.jsx';
+import IngressStatusChip from './IngressStatus.jsx';
 import ZeeTerminal, { ContainerTerminal } from './ZeeTerminal.jsx';
 // a zee's badge: the AI PROVIDER's coin, wearing its harness (the honeycomb draws the same thing)
 import FleetPause from './FleetPause.jsx';
@@ -1910,6 +1911,17 @@ export default function App() {
             panel — the surface that configures and stands the plane up. */}
         <MeshStatusChip machines={fleet.machines}
                         onOpenMesh={(key) => setMeshFocus((f) => ({ key, n: (f?.n || 0) + 1 }))} />
+
+        {/* PUBLIC REACHABILITY — the third "is our own infrastructure answering?" chip, and the
+            only one that asks the question from OUTSIDE: does production answer at the hostnames
+            it claims, and is what answers actually our build? A configured tunnel told the console
+            nothing until this existed (live 2026-09-24: "tunnel online", no DNS record, route
+            origin pointing at a localhost the tunnel container never shared with the webapp). Loud
+            only when a CLAIMED hostname is demonstrably not serving production; a LAN site with no
+            domains, and a read that failed, both stay quiet (IngressStatus.jsx / ingressStatus.js).
+            Click-through opens the project's setup, where ingress is configured. */}
+        <IngressStatusChip projectId={projectId}
+                           onOpenSite={() => setShowSetup(true)} />
 
         {/* FLEET-CUMULATIVE BURN — spend only (tokens + $). Remaining provider quotas are the
             SEPARATE "limits" chip below — deliberately not mixed, so the two questions stay clear. */}
