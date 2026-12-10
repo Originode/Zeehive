@@ -17,6 +17,7 @@ import { gatewayHealthWord } from './gatewayHealth.js';
 import MessageComposer from './MessageComposer.jsx';
 import SwapZee from './SwapZee.jsx';
 import XellEnvironment from './XellEnvironment.jsx';
+import XellDatabase from './XellDatabase.jsx';
 import Directives from './Directives.jsx';
 import XellObservability from './XellObservability.jsx';
 import { showAlert, showConfirm, showPrompt, showChoice } from './Dialog.jsx';
@@ -350,6 +351,7 @@ export default function App() {
   const [termXell, setTermXell] = useState(null);  // cxell-zee terminal modal, opened from the flower
   const [msgXell, setMsgXell] = useState(null);    // message-composer modal, opened from the flower's 📨 button
   const [envXell, setEnvXell] = useState(null);    // environment panel (ticket #20) — see/pin/clear what a xell resolves to
+  const [dbXell, setDbXell] = useState(null);      // dev-database panel — what it is bound to, and the re-bind after a loss
   const [directivesXell, setDirectivesXell] = useState(null); // manager-directives panel, opened from the flower's 🧭 button
   const [obsXell, setObsXell] = useState(null); // observability panel, opened from the flower's ◉ button (per-turn ledger)
   // ♻ swap composer, opened from the flower's BRANCH petal: replace the ZEE working this xell and
@@ -1564,6 +1566,13 @@ export default function App() {
     if (kind === 'cage') { restartXellCage(x, refresh); return; }
     if (kind === 'message') { setMsgXell(x); return; }       // open the long-text/file composer
     if (kind === 'directives') { setDirectivesXell(x); return; } // read the manager⇄worker conversation
+    if (kind === 'database') {
+      // THE DEV DATABASE panel: what this xell is bound to, which of the three losses it has (if
+      // any), and one button per DEV mode to give it a database again without re-provisioning the
+      // xell. Production couplings are deliberately not offered there (see XellDatabase.jsx).
+      setDbXell(x);
+      return;
+    }
     if (kind === 'env') {
       // Opens the ENVIRONMENT panel (ticket #20): which environment this xell resolved to and why,
       // its var names, and the pin/clear. The raw .zeehive.env dump this used to show is still one
@@ -1892,6 +1901,9 @@ export default function App() {
         )}
         {envXell && (
           <XellEnvironment xell={envXell} onClose={() => setEnvXell(null)} onChanged={refresh} />
+        )}
+        {dbXell && (
+          <XellDatabase xell={dbXell} onClose={() => setDbXell(null)} onChanged={refresh} />
         )}
         {directivesXell && (
           <Directives xell={directivesXell} onClose={() => setDirectivesXell(null)} />

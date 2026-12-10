@@ -1003,7 +1003,7 @@ export function ChatPane({ xell, msgs, convo, projectName = null }) {
 // surface (terminal / chat / activity / directives), dispatches through the same API the
 // console uses (pause/resume/nudge/build/pull/land/pr/ship/sendLand/sendShip), or hands
 // off to the full console for the actions that only live there (diff viewer, env panel,
-// swap picker, the done flow).
+// dev-database panel, swap picker, the done flow).
 export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDiffs }) {
   const [busy, setBusy] = useState(null);   // the kind currently running
   useEscape(onClose);
@@ -1042,7 +1042,8 @@ export function XellMenu({ x, projectName, items, onSurface, onClose, refreshDif
       return;
     }
     // Console-only panels.
-    if (it.kind === 'srcdiff' || it.kind === 'owndiff' || it.kind === 'env' || it.kind === 'swap' || it.kind === 'done') {
+    if (it.kind === 'srcdiff' || it.kind === 'owndiff' || it.kind === 'env' || it.kind === 'database'
+        || it.kind === 'swap' || it.kind === 'done') {
       openConsole();
       return;
     }

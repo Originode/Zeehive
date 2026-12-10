@@ -786,8 +786,8 @@ export async function xellDbState(xellId) {
   const xell = await one(`SELECT * FROM xell WHERE id=$1`, [xellId]);
   if (!xell) throw new Error('xell not found');
   const project = await one(`SELECT * FROM project WHERE id=$1`, [xell.project_id]);
-  // The same rows writeXellEnv reads, selected the same way (linked containers), so `dsn_*` below is
-  // the string the zee is actually handed — never a second derivation of the binding.
+  // The db container the xell is LINKED to — what the panel prints, and the fact a lost link is
+  // detected from. (The DSN is resolved separately, from the rows the projection uses.)
   const linked = await q(
     `SELECT c.*, uc.relation FROM xell_uses_container uc
        JOIN container c ON c.id = uc.container_id
@@ -795,8 +795,15 @@ export async function xellDbState(xellId) {
   const db = linked.find((c) => c.role === 'db') || null;
   const clone = xell.db_coupling === 'db-clone' ? await cloneInstanceFor(xellId) : null;
 
+  // Resolve the DSN from the SAME rows the projection uses (writeXellEnv and the preflight both
+  // select the xell's OWN containers by owner_xell_id), so `dsn_*` below is the string the zee is
+  // handed AND its `source` names the same rule. Passing the LINKED rows instead made a shared dev
+  // db resolve as "own-db-container" — the right address under the wrong name.
+  const owned = await q(
+    `SELECT role, host_port, conn_ref, conn_pw, docker_ctx FROM container
+      WHERE owner_xell_id=$1 AND role IN ('server','webapp','db')`, [xellId]);
   const { resolveXellDsn } = await import('./provision.js');
-  const resolved = await resolveXellDsn(xell, project, linked).catch((e) => ({ dsn: null, source: null, error: e.message }));
+  const resolved = await resolveXellDsn(xell, project, owned).catch((e) => ({ dsn: null, source: null, error: e.message }));
 
   const lost = [];
   if (!xell.is_production) {

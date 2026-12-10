@@ -510,6 +510,12 @@ export const lintEnv = (envId) => fetch(`/api/environments/${envId}/lint`).then(
 // The READ is GET /xells/:id/env/resolved — it sits with the other env/* reads (env/export) and NOT
 // on the POST's path, which is the asymmetry that made this panel 404 on open for its first outing.
 export const getXellEnvironment = (xellId) => siteCall(`/api/xells/${xellId}/env/resolved`, 'GET');
+// THE XELL'S DEV DATABASE (work item: re-bind after a lost db) — the binding as it stands, which of
+// the three losses it has (if any), and the DEV modes the re-bind control may offer. The POST is the
+// same attach door every other re-target uses (lib/xell-db.js attachXellDb); production couplings
+// are not in the offered set — they stay on their own gated paths.
+export const getXellDb = (xellId) => siteCall(`/api/xells/${xellId}/db`, 'GET');
+export const bindXellDb = (xellId, body) => siteCall(`/api/xells/${xellId}/db`, 'POST', body);
 export const setXellEnvironment = (xellId, environmentId) =>
   siteCall(`/api/xells/${xellId}/environment`, 'POST', { environment_id: environmentId || null });
 // A xell's message history — the manager⇄worker conversation (directives a manager sent, reports a

@@ -6,6 +6,7 @@ import { providerArtOf } from '../providerArt.js';
 import { harnessGear, drawGearLayer } from '../harnessGear.js';
 import { PLUS_MENU_OPTIONS, WORK_NODE_OPTIONS } from './plusMenu.js';
 import { isOpenWorkItem, workNodeMenuItems } from './workNode.js';
+import { xellDbBinding, devDbMenuLabel } from '../dbBinding.js';
 
 // ── palette ───────────────────────────────────────────────────────────────────
 const COL = {
@@ -189,6 +190,12 @@ export function managerCard(x, crew = []) {
 // proof_error when the burn-in found a broken chip. A dirty hexagon without the named check sends
 // a human looking; with it, they know what to DO.
 export function xellTooltipParts(x) {
+  // A LOST DEV DATABASE is a fault of its own: xell.db_coupling still claims a binding while
+  // nothing serves it, and the preflight may not have run since (a vacant xell, or a db dropped
+  // under a working one). Naming it HERE is what sends an operator to the bind/re-bind row instead
+  // of into the zee's session. Null when the binding is intact — including on production, whose
+  // database is not a dev binding.
+  const dbBinding = xellDbBinding(x);
   return {
     head: x?.slug || '—',
     role: x?.zee_type === 'manager' ? '⬢ manager' : 'worker',
@@ -196,6 +203,7 @@ export function xellTooltipParts(x) {
     directive: x?.task_text ? firstLine(x.task_text) : null,
     status: hiveStatusLabel(x),
     fault: x?.preflight_error || x?.proof_error || null,
+    dbFault: dbBinding.lost ? `this xell has lost its dev database — ${dbBinding.lostLabel}` : null,
   };
 }
 
@@ -787,6 +795,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
         fault.className = 'hive-xt-fault';
         fault.textContent = `⚠ ${parts.fault}`;
         tip.el.appendChild(fault);
+      }
+      // A LOST DEV DATABASE, named with the way back: the right-click row is the door
+      // (xellContextMenuItems → the bind / re-bind panel).
+      if (parts.dbFault) {
+        const dbf = document.createElement('div');
+        dbf.className = 'hive-xt-fault';
+        dbf.textContent = `🛢 ${parts.dbFault} — right-click → Bind dev database`;
+        tip.el.appendChild(dbf);
       }
     }
     const bb = wrapRef.current?.getBoundingClientRect();
@@ -3247,6 +3263,14 @@ export function xellContextMenuItems(x, diff) {
       items.push({ kind: 'sendShip', label: '🚀 Send “zee ship” to zee', tone: '' });
     }
   }
+  // THE DEV DATABASE — what this xell is bound to, and the repair when it has LOST it. Only a
+  // non-production xell: a prod xell's database is not a dev binding, and re-pointing one is its own
+  // gated path. A LOST binding LEADS the menu, because it is the one state nothing else on the
+  // hexagon can show — a dropped clone database and a healthy shared db draw exactly the same
+  // containers facet. A healthy binding sits with the machine verbs instead (below, after the
+  // read-only diff petals), where it is an ordinary action rather than an alarm.
+  const dbBinding = x.is_production ? null : xellDbBinding(x);
+  if (dbBinding?.lost) items.push({ kind: 'database', label: devDbMenuLabel(x), tone: 'danger' });
   // The two DIFF petals (commit/source stat, own stat) open the diff viewer on a worker's flower; a
   // manager's petals 5/6 are CREW and PROD·AGE instead, so a manager gets neither (same rule as
   // diffPetal()). Production keeps only the SOURCE side — "what is deployed vs the origin mirror" —
@@ -3255,6 +3279,7 @@ export function xellContextMenuItems(x, diff) {
     if (!x.is_production) items.push({ kind: 'owndiff', label: '↔ Own diff', tone: '' });
     items.push({ kind: 'srcdiff', label: '↔ Source diff', tone: '' });
   }
+  if (dbBinding && !dbBinding.lost) items.push({ kind: 'database', label: devDbMenuLabel(x), tone: '' });
   for (const [, kinds] of Object.entries(petalVerbs(x, diff))) {
     for (const kind of kinds || []) {
       items.push({

@@ -3576,6 +3576,37 @@ button.land-stat { display: flex; align-items: baseline; gap: 8px; width: 100%; 
 /* the card chip's third face: nothing resolved at all */
 .envchip.env-absent { color: var(--muted); border-style: dashed; }
 
+/* ── a xell's DEV DATABASE: what it is bound to, and the re-bind after it lost one ──
+   Shares the env panel's shape on purpose (same .disp overlay, same body/foot rhythm) — it is the
+   same kind of question. The one state that must not read like the others is LOST: a xell whose
+   clone was dropped looks exactly like a healthy shared db everywhere else on the console. */
+.disp.xdbas { width: min(600px, 96vw); }
+.xdb-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 14px; max-height: 68vh; overflow-y: auto; }
+.xdb-now { border-left: 2px solid var(--line); padding-left: 10px; }
+.xdb-head { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.xdb-tier { font-size: 10px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.xdb-lost-chip { color: #ffb4a2; font-size: 11px; font-weight: 600; }
+.xdb-ok-chip { color: var(--ready, #7bc86c); font-size: 11px; }
+.xdb-lost { margin-top: 7px; font-size: 12px; line-height: 1.5; color: var(--text);
+  border: 1px solid rgba(229,85,78,.5); background: rgba(229,85,78,.10); border-radius: 8px; padding: 8px 10px; }
+.xdb-lost ul { margin: 4px 0 4px; padding-left: 18px; }
+.xdb-facts { margin-top: 7px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.xdb-facts .k { display: inline-block; min-width: 96px; color: var(--muted); }
+.xdb-mut { color: var(--muted); font-size: 11px; }
+.xdb-dsn { word-break: break-all; }
+.xdb-pick { display: flex; flex-direction: column; gap: 5px; }
+.xdb-opt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; text-align: left; padding: 8px 10px;
+  border-radius: 7px; background: var(--panel2); border: 1px solid transparent; color: var(--text); cursor: pointer; font-size: 13px; }
+.xdb-opt:hover:not(:disabled) { border-color: var(--line); }
+.xdb-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--panel2)); }
+.xdb-opt:disabled { opacity: .65; cursor: default; }
+.xdb-cur { font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 6px; }
+.xdb-busy { font-size: 11px; color: var(--accent); margin-left: auto; }
+.xdb-desc { flex-basis: 100%; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.xdb-result { font-size: 12px; line-height: 1.5; color: var(--text);
+  border: 1px solid rgba(123,200,108,.45); background: rgba(123,200,108,.10); border-radius: 8px; padding: 8px 10px; }
+.xdb-result.bad { border-color: rgba(224,165,59,.5); background: rgba(224,165,59,.10); }
+
 /* ── MANAGER DIRECTIVES (Directives.jsx) ─────────────────────────────────────
    The manager⇄worker conversation read from the console. Marked in the PROD orange the manager's
    hexagon wears (it is the manager's own colour in this UI), and read-only: no composer, because a
