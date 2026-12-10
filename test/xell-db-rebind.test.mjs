@@ -12,6 +12,18 @@
 //   (b) clone gone     — db_coupling says db-clone, its db_instance row (and database) are gone
 //   (c) container gone — db_coupling says db-isolated, its per-xell db container row is gone
 //
+// WHAT attachXellDb DID BEFORE THIS (measured, so the record is not a guess):
+//   (a) re-linked and re-emitted correctly — but NOTHING said the database was gone; the file just
+//       silently carried no DATABASE_URL while the xell row still claimed a binding.
+//   (b) re-created the clone and its instance row correctly — same invisibility, and a dropped
+//       clone looks exactly like a healthy shared db on every console surface.
+//   (c) HALF-BOUND: with no dev host recorded it wrote `postgresql://user:pw@null:<port>/db` into
+//       .zeehive.env; and re-binding an isolated xell to db-shared-dev left the file naming the OLD
+//       owned container (resolveXellDsn preferred any owned db over the coupling), so the re-bind
+//       reported success and changed nothing. (d) below is that second half, now fixed.
+//   (d) isolated → shared-dev now leaves the file on the shared db, with the old container row
+//       still owned (a re-bind does not decommission a container; that stays a human decision).
+//
 // AND the preflight: after the repair, runPreflight()'s db-open check OPENS the DSN the queenzee
 // just wrote — the same check `zee status`/the console show. PROVISION_MODE=simulate (a cage has no
 // docker) means the two pieces docker would do are replayed against this throwaway database:
