@@ -41,6 +41,12 @@ export const DB_MODES = {
   'db-isolated': 'its own postgres container, restored from a dump (e.g. the latest prod backup)',
 };
 
+// The modes an OPERATOR may pick from the console's "bind / re-bind dev database" control. Prod is
+// deliberately ABSENT: db-shared-prod and db-prod-readonly stay on their own gated paths
+// (lib/xell-prod.js and the manager bind), never a click sitting beside a dev binding. Listed
+// here — next to the enum — so the route, the panel and its test read the same list.
+export const DEV_DB_MODES = ['db-shared-dev', 'db-clone', 'db-isolated'];
+
 // The container rows carry LOGICAL names (omnibiz_db_dev / omnibiz_db_prod) but the real daemons
 // run versioned ones (omnibiz_db_dev_gis / omnibiz_db_prod_v184). `docker exec omnibiz_db_dev`
 // hits the stale postgres:18beta1 container instead — the split-brain hazard.
@@ -451,7 +457,16 @@ async function provisionIsolatedDb({ project, xell, snapshot }) {
   const src = await sharedDb(project.id, 'prod') || await sharedDb(project.id, 'dev');
   const devSite = await resolveSite(project.id, 'dev');
   const ctx = devSite?.docker_ctx || project.docker_ctx_dev;
-  const devHost = devSite?.host || project.dev_host_ip;
+  const devHost = devSite?.host || project.dev_host_ip || config.devHostIp || src?.host || null;
+  // NEVER BUILD A DSN FOR AN ADDRESS WE DO NOT HAVE. `null` is not an address: it wrote
+  // `postgresql://user:pw@null:5488/db` into .zeehive.env — a binding that looks bound and opens
+  // nothing (the same class as rename-xell's literal "http://null:PORT"). A re-bind must fail
+  // loudly and BEFORE the container is created, so the xell keeps the binding and file it had.
+  if (!devHost) {
+    throw new Error('no dev host recorded for this project (deploy_site.host / project.dev_host_ip '
+      + '/ DEV_HOST_IP all empty) — refusing to bind an isolated db whose DSN has no address. '
+      + 'Record the project\'s dev host (Project setup → Sites) or use db-clone / db-shared-dev.');
+  }
   const realSrc = MODE === 'real' ? await resolveRealDbContainer(src?.docker_ctx || ctx, src?.name, { row: src }) : src?.name;
   const image = MODE === 'real'
     ? (spawnSync('docker', ['--context', src?.docker_ctx || ctx, 'inspect', '-f', '{{.Config.Image}}', realSrc],
@@ -738,4 +753,82 @@ export async function attachXellDb(xellId, { coupling, container, dump } = {}) {
   return { coupling: mode, container: target.name, container_id: target.id, database: cloneName,
            restored_from: snapshot?.dump_path || null, prod: mode === 'db-shared-prod',
            env_emitted: !emitted, env_error: emitted || null };
+}
+
+// WHAT DEV DATABASE THIS XELL HAS — AND WHETHER IT STILL HAS ONE. Read-only; the console's
+// "bind / re-bind dev database" control opens on this answer (routes.js GET /xells/:id/db) and the
+// panel then posts a coupling back through attachXellDb.
+//
+// The report covers the three ways a xell LOSES its database, because each one looks healthy from a
+// different angle and none of them used to be visible anywhere a human looks:
+//   • link      — the xell's xell_uses_container link to a db container is gone. The projection
+//                 then emits NO DATABASE_URL (resolveXellDsn finds nothing) while xell.db_coupling
+//                 still claims a binding: the xell reads bound and has no database.
+//   • clone-db  — coupling is db-clone and its clone's db_instance row is gone (dropCloneDb, or a
+//                 DROP DATABASE that took the rows with it). Same silent nothing.
+//   • container — coupling is db-isolated and its per-xell db container row is gone.
+// `dsn_present` is the OTHER half: a binding can be intact yet project no DATABASE_URL (a read-only
+// binding whose minted role was dropped, an unparseable conn_ref). Both are reported so the operator
+// is told which half is broken instead of "something is wrong".
+//
+// `modes` is the pickable set for the control — DEV_DB_MODES only. A production xell gets none:
+// its database is not a dev binding and re-pointing it stays its own gated path.
+const LOST_DB_REASONS = {
+  link: 'no database container is linked to this xell any more',
+  'clone-db': 'this xell\'s own clone database is gone (its db_instance row was dropped)',
+  container: 'this xell\'s own db container row is gone',
+  dsn: 'no DATABASE_URL is projected for this binding',
+};
+
+const maskDsn = (dsn) => (dsn ? String(dsn).replace(/:[^:@/]+@/, ':***@') : null);
+
+export async function xellDbState(xellId) {
+  const xell = await one(`SELECT * FROM xell WHERE id=$1`, [xellId]);
+  if (!xell) throw new Error('xell not found');
+  const project = await one(`SELECT * FROM project WHERE id=$1`, [xell.project_id]);
+  // The same rows writeXellEnv reads, selected the same way (linked containers), so `dsn_*` below is
+  // the string the zee is actually handed — never a second derivation of the binding.
+  const linked = await q(
+    `SELECT c.*, uc.relation FROM xell_uses_container uc
+       JOIN container c ON c.id = uc.container_id
+      WHERE uc.xell_id = $1 AND c.role = 'db'`, [xellId]);
+  const db = linked.find((c) => c.role === 'db') || null;
+  const clone = xell.db_coupling === 'db-clone' ? await cloneInstanceFor(xellId) : null;
+
+  const { resolveXellDsn } = await import('./provision.js');
+  const resolved = await resolveXellDsn(xell, project, linked).catch((e) => ({ dsn: null, source: null, error: e.message }));
+
+  const lost = [];
+  if (!xell.is_production) {
+    if (xell.db_coupling === 'db-clone') {
+      if (!clone) lost.push('clone-db');
+    } else if (xell.db_coupling === 'db-isolated') {
+      if (!db) lost.push('container');
+    } else if (xell.db_coupling === 'db-shared-prod' || xell.db_coupling === 'db-prod-readonly') {
+      if (!db && !xell.prod_ro_dsn) lost.push('link');
+    } else {
+      if (!db) lost.push('link');
+    }
+    // Only claim a broken projection once the registry side looks intact — otherwise the root cause
+    // above already explains it and two lines would name one fault twice.
+    if (!lost.length && !resolved?.dsn) lost.push('dsn');
+  }
+
+  return {
+    xell: { id: xell.id, slug: xell.slug, status: xell.status, zee_type: xell.zee_type,
+            is_production: !!xell.is_production },
+    coupling: xell.db_coupling,
+    container: db ? { id: db.id, name: db.name, tier: db.tier, isolation: db.isolation,
+                      host: db.host, host_port: db.host_port, health: db.health,
+                      relation: db.relation } : null,
+    clone_db: clone?.name || null,
+    dsn_present: !!resolved?.dsn,
+    dsn_source: resolved?.source || null,
+    dsn_masked: maskDsn(resolved?.dsn),
+    lost,
+    lost_reasons: lost.map((k) => LOST_DB_REASONS[k]).filter(Boolean),
+    modes: xell.is_production ? [] : DEV_DB_MODES.map((mode) => ({
+      mode, description: DB_MODES[mode], current: mode === xell.db_coupling,
+    })),
+  };
 }

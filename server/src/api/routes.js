@@ -45,7 +45,7 @@ import { emitXellEnv } from '../lib/provision.js';
 import { revealXellWorktree } from '../lib/reveal.js';
 import { reapXell, purgeDevXells } from '../queenzee/reaper.js';
 import { clearXellQuarantine } from '../lib/xell-quarantine.js';
-import { attachXellDb, dbAccessForCwd, DB_MODES } from '../lib/xell-db.js';
+import { attachXellDb, dbAccessForCwd, xellDbState, DB_MODES } from '../lib/xell-db.js';
 import { attachProdStack, detachProdStack, prodStackStatus } from '../lib/xell-prod.js';
 import { remoteAvailable } from '../lib/claude-cli.js';
 import { prodLockStatus } from '../queenzee/deploylock.js';
@@ -1493,6 +1493,14 @@ router.post('/xell/dispatch', requireQueenzeeLoops, async (req, res) => {
 // Re-point a xell's database: { coupling: db-shared-dev|db-clone|db-shared-prod|db-isolated,
 // container: <name|id>, dump: <snapshot id|'latest'> }. db-shared-prod is LIVE production;
 // db-clone cuts the xell its own database inside the shared dev postgres (seconds, template copy).
+// The console's bind/re-bind control (web/src/XellDatabase.jsx) posts only DEV_DB_MODES here; the
+// prod couplings stay reachable through their own gated paths and are never offered beside a dev
+// binding. The read below is what that control opens on: the binding as it stands NOW, plus any of
+// the three ways a xell can have lost its dev database.
+router.get('/xells/:id/db', async (req, res) => {
+  try { res.json(await xellDbState(req.params.id)); }
+  catch (err) { res.status(400).json({ error: err.message }); }
+});
 router.post('/xells/:id/db', requireQueenzeeLoops, async (req, res) => {
   try { res.json(await attachXellDb(req.params.id, req.body || {})); }
   catch (err) { res.status(400).json({ error: err.message }); }
