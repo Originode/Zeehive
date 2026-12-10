@@ -259,6 +259,12 @@ try {
 
   // ── the guards: production, and a project with no dev host ─────────────────────────────────
   console.log('production xells stay refused, and no-host projects refuse up front');
+  // A MANAGER-shaped xell: ordinary (not the production tier) but coupled READ-ONLY to production.
+  // Its binding must never be offered as a dev one — re-pointing it would drop the grant.
+  const mgr = await mkXell('mgr', 'db-prod-readonly');
+  const mgrState = await xellDbState(mgr.id);
+  ok(mgrState.xell.is_production === false && mgrState.binding_is_prod === true && mgrState.modes.length === 0,
+     'a db-prod-readonly xell reports binding_is_prod and NO pickable modes');
   const prod = await mkXell('prod', 'db-shared-dev');
   await q(`UPDATE xell SET is_production=true WHERE id=$1`, [prod.id]);
   st = await xellDbState(prod.id);

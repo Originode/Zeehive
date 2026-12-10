@@ -79,7 +79,10 @@ export default function XellDatabase({ xell, onClose, onChanged }) {
   };
 
   const lost = state?.lost || [];
-  const prod = state?.xell?.is_production;
+  // A production xell AND a xell whose binding IS production (a manager's read-only grant, a
+  // human's full hotfix bind) both get no pickable modes from the server. Say WHY rather than
+  // showing an empty list that reads like a broken panel.
+  const prod = state?.xell?.is_production || state?.binding_is_prod;
 
   return (
     <div className="disp-overlay" onClick={onClose}>
@@ -97,10 +100,15 @@ export default function XellDatabase({ xell, onClose, onChanged }) {
             <>
               {prod ? (
                 <div className="xdb-now" data-testid="xdb-prod">
-                  <div className="xdb-head">production xell — no dev binding to re-point</div>
+                  <div className="xdb-head">
+                    {state.xell?.is_production
+                      ? 'production xell — no dev binding to re-point'
+                      : `${state.coupling} — a production-backed binding, not a dev database`}
+                  </div>
                   <div className="disp-hint">
-                    Its database is production, and that binding has its own gated paths (a ship, a
-                    prod-data grant, or a manager's read-only mint). It is never re-pointed from this control.
+                    {state.xell?.is_production
+                      ? 'Its database is production, and that binding has its own gated paths (a ship, a prod-data grant, or a manager\'s read-only mint). It is never re-pointed from this control.'
+                      : 'This xell holds production (full or read-only) — a manager grant or a human\'s hotfix bind. Re-pointing it would drop that grant, so this control does not offer it: production binding stays with its own gated paths.'}
                   </div>
                 </div>
               ) : (

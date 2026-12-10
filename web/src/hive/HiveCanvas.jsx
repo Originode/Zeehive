@@ -3279,7 +3279,9 @@ export function xellContextMenuItems(x, diff) {
     if (!x.is_production) items.push({ kind: 'owndiff', label: '↔ Own diff', tone: '' });
     items.push({ kind: 'srcdiff', label: '↔ Source diff', tone: '' });
   }
-  if (dbBinding && !dbBinding.lost) items.push({ kind: 'database', label: devDbMenuLabel(x), tone: '' });
+  if (dbBinding && !dbBinding.lost && !dbBinding.bindingIsProd) {
+    items.push({ kind: 'database', label: devDbMenuLabel(x), tone: '' });
+  }
   for (const [, kinds] of Object.entries(petalVerbs(x, diff))) {
     for (const kind of kinds || []) {
       items.push({

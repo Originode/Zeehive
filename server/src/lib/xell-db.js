@@ -771,8 +771,11 @@ export async function attachXellDb(xellId, { coupling, container, dump } = {}) {
 // binding whose minted role was dropped, an unparseable conn_ref). Both are reported so the operator
 // is told which half is broken instead of "something is wrong".
 //
-// `modes` is the pickable set for the control — DEV_DB_MODES only. A production xell gets none:
-// its database is not a dev binding and re-pointing it stays its own gated path.
+// `modes` is the pickable set for the control — DEV_DB_MODES only. A production xell gets none, and
+// neither does a xell whose binding IS production (a manager's db-prod-readonly grant, or a human's
+// db-shared-prod hotfix): those are not dev bindings, and re-pointing one stays its own gated path.
+// `binding_is_prod` says which reason applies, so the panel can say it instead of showing an empty
+// list that looks broken.
 const LOST_DB_REASONS = {
   link: 'no database container is linked to this xell any more',
   'clone-db': 'this xell\'s own clone database is gone (its db_instance row was dropped)',
@@ -829,6 +832,11 @@ export async function xellDbState(xellId) {
     xell: { id: xell.id, slug: xell.slug, status: xell.status, zee_type: xell.zee_type,
             is_production: !!xell.is_production },
     coupling: xell.db_coupling,
+    // A MANAGER (and any human-granted hotfix xell) holds the LIVE PRODUCTION database — full or
+    // read-only. That binding is not a dev one and must not be re-pointed from this control: doing
+    // so would silently drop a manager's read-only prod grant. So a prod-coupled xell gets NO
+    // pickable modes, exactly like a production xell, and says which it is.
+    binding_is_prod: xell.db_coupling === 'db-shared-prod' || xell.db_coupling === 'db-prod-readonly',
     container: db ? { id: db.id, name: db.name, tier: db.tier, isolation: db.isolation,
                       host: db.host, host_port: db.host_port, health: db.health,
                       relation: db.relation } : null,
@@ -838,8 +846,9 @@ export async function xellDbState(xellId) {
     dsn_masked: maskDsn(resolved?.dsn),
     lost,
     lost_reasons: lost.map((k) => LOST_DB_REASONS[k]).filter(Boolean),
-    modes: xell.is_production ? [] : DEV_DB_MODES.map((mode) => ({
-      mode, description: DB_MODES[mode], current: mode === xell.db_coupling,
-    })),
+    modes: xell.is_production || xell.db_coupling === 'db-shared-prod' || xell.db_coupling === 'db-prod-readonly'
+      ? [] : DEV_DB_MODES.map((mode) => ({
+        mode, description: DB_MODES[mode], current: mode === xell.db_coupling,
+      })),
   };
 }

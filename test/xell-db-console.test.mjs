@@ -69,6 +69,9 @@ ok(isoGone.lost === 'container', 'db-isolated with no per-xell db container → 
 const prod = xellDbBinding(worker({ is_production: true, db_coupling: 'db-shared-prod' }));
 ok(prod.prod === true && prod.lost === null && prod.coupling === null,
    'a production xell is never a dev binding — no loss is claimed and no row is derived');
+const mgr = xellDbBinding(worker({ zee_type: 'manager', db_coupling: 'db-prod-readonly', stack: [dbRow()] }));
+ok(mgr.bindingIsProd === true && mgr.lost === null,
+   'a manager\'s READ-ONLY prod grant is a production binding, not a dev one');
 
 // ── 2. the context menu and the tooltip ─────────────────────────────────────────────────────
 console.log('\nthe menu offers the control and the tooltip names the fault');
@@ -81,6 +84,8 @@ ok(lostMenu[0]?.kind === 'database' && lostMenu[0]?.tone === 'danger',
    'a LOST binding LEADS the menu in the danger tone — the one state the hexagon cannot show');
 ok(!kinds(worker({ is_production: true })).includes('database'),
    'production gets no database row (its binding is not this control\'s business)');
+ok(!kinds(worker({ zee_type: 'manager', db_coupling: 'db-prod-readonly', stack: [dbRow()] })).includes('database'),
+   'neither does a MANAGER — a dev-database row beside its read-only prod grant invites the click that drops it');
 ok(xellTooltipParts(worker()).dbFault === null, 'a bound xell\'s tooltip carries no db fault');
 ok(/lost its dev database/.test(xellTooltipParts(worker({ stack: [] })).dbFault || ''),
    'a lost one does — where a human already looks for the failing check');

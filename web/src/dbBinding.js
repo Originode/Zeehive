@@ -21,9 +21,17 @@ export const DB_LOSS = {
 // The xell's db binding as the fleet payload shows it. `prod` xells are excluded on purpose: their
 // database is not a dev binding, and re-pointing one is its own gated path (lib/xell-prod.js).
 export function xellDbBinding(x) {
-  if (!x?.id || x.is_production) return { prod: !!x?.is_production, coupling: null, db: null, lost: null, lostLabel: null };
+  if (!x?.id || x.is_production) {
+    return { prod: !!x?.is_production, bindingIsProd: false, coupling: null, db: null, lost: null, lostLabel: null };
+  }
   const db = (x.stack || []).find((c) => c.role === 'db') || null;
   const coupling = x.db_coupling || null;
+  // A MANAGER (or a human-granted hotfix xell) holds PRODUCTION, full or read-only. That is not a
+  // dev binding: there is nothing here to re-bind, and a dev-database row beside it would invite a
+  // click that silently drops the grant. The panel refuses it for the same reason (the server sends
+  // no modes) — the row is simply not drawn.
+  const bindingIsProd = coupling === 'db-shared-prod' || coupling === 'db-prod-readonly';
+  if (bindingIsProd) return { prod: false, bindingIsProd: true, coupling, db, lost: null, lostLabel: null };
   let lost = null;
   if (coupling === 'db-clone') {
     // The clone's instance rows ride on the db container, so with no link the console cannot see
@@ -36,7 +44,7 @@ export function xellDbBinding(x) {
   } else if (coupling && !db) {
     lost = 'link';
   }
-  return { prod: false, coupling, db, lost, lostLabel: lost ? DB_LOSS[lost] : null };
+  return { prod: false, bindingIsProd: false, coupling, db, lost, lostLabel: lost ? DB_LOSS[lost] : null };
 }
 
 // The context-menu row: the action, plus the state that makes it urgent. A lost binding leads with
