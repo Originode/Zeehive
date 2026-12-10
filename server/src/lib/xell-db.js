@@ -808,6 +808,10 @@ export async function xellDbState(xellId) {
   const lost = [];
   if (!xell.is_production) {
     if (xell.db_coupling === 'db-clone') {
+      // Two independently-lost halves: the shared dev container the clone lives in (a link) and
+      // the clone database itself. A clone can be addressable with no link (resolveXellDsn reads
+      // db_instance directly), so BOTH are reported rather than assuming one implies the other.
+      if (!db) lost.push('link');
       if (!clone) lost.push('clone-db');
     } else if (xell.db_coupling === 'db-isolated') {
       if (!db) lost.push('container');

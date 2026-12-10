@@ -26,8 +26,11 @@ export function xellDbBinding(x) {
   const coupling = x.db_coupling || null;
   let lost = null;
   if (coupling === 'db-clone') {
-    const clone = (db?.instances || []).find((i) => i.kind === 'clone' && i.owner_xell_id === x.id);
-    if (!clone) lost = 'clone-db';
+    // The clone's instance rows ride on the db container, so with no link the console cannot see
+    // whether the clone itself survived — say the container is unattached (the server's state read
+    // resolves both halves), rather than guess the database is gone.
+    if (!db) lost = 'link';
+    else if (!(db.instances || []).some((i) => i.kind === 'clone' && i.owner_xell_id === x.id)) lost = 'clone-db';
   } else if (coupling === 'db-isolated') {
     if (!db) lost = 'container';
   } else if (coupling && !db) {

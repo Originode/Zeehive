@@ -218,6 +218,33 @@ try {
   const pc = await preflightXell(c.id);
   ok(dbOpenCheck(pc)?.ok === true, `preflight db-open PASSES after the re-bind [${dbOpenCheck(pc)?.detail}]`);
 
+  // ── (d) RE-BIND AWAY from db-isolated: the file must follow the NEW binding ────────────────
+  // The leftover per-xell container row is still OWNED by the xell (a re-bind does not decommission
+  // a container — that is a human decision, and dropping the row would leak a running database).
+  // The projection used to take any owned db container before the coupling, so it kept emitting the
+  // database the xell had just left while the binding and the link said otherwise: success reported,
+  // .zeehive.env unchanged. The file must name the SHARED dev db after this re-bind.
+  console.log('(d) db-isolated → db-shared-dev: the projection follows the new binding');
+  const d = await mkXell('d', 'db-isolated');
+  const dOwn = await one(
+    `INSERT INTO container (project_id, role, tier, isolation, name, docker_ctx, internal_port,
+                            host_port, conn_ref, owner_xell_id, health)
+       VALUES ($1,'db','spinoff','per-xell',$2,'default',5432,$3,$4,$5,'down') RETURNING *`,
+    [pid, `rebind_${tag}_d_db`, dbPort, 'postgresql://postgres@dead-isolated:15432/zeehive', d.id]);
+  await link(d.id, dOwn.id, 'owns');
+  await emitXellEnv(d.id);
+  ok(dbId(projection(d.wt).vars.DATABASE_URL) === dbId('postgresql://postgres@dead-isolated:15432/zeehive'),
+     'it starts on its own (now dead) isolated database');
+  const rd = await attachXellDb(d.id, { coupling: 'db-shared-dev' });
+  ok(rd.coupling === 'db-shared-dev' && rd.container === devDb.name,
+     `the re-bind links the shared dev db (${rd.container})`);
+  ok(dbId(projection(d.wt).vars.DATABASE_URL) === dbId(SANDBOX_DSN),
+     `and .zeehive.env names it, NOT the owned container left behind (${projection(d.wt).vars.DATABASE_URL})`);
+  ok(!!(await one(`SELECT id FROM container WHERE id=$1 AND owner_xell_id=$2`, [dOwn.id, d.id])),
+     'the old container row is still owned (a re-bind never silently decommissions one)');
+  const pd = await preflightXell(d.id);
+  ok(dbOpenCheck(pd)?.ok === true, `preflight db-open PASSES on the new binding [${dbOpenCheck(pd)?.detail}]`);
+
   // ── the guards: production, and a project with no dev host ─────────────────────────────────
   console.log('production xells stay refused, and no-host projects refuse up front');
   const prod = await mkXell('prod', 'db-shared-dev');
