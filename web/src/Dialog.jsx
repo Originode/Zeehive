@@ -55,6 +55,14 @@ export function showConfirm(message, opts = {}) {
   return _push({ ...opts, kind: 'confirm', message });
 }
 
+// showChoice(message, { title, variant, choices: [{ value, label, variant? }], cancelLabel })
+//   → Promise<value | null>. A question with more than one POSITIVE answer (e.g. "is the task done?
+//   Yes / No"), where Escape, the backdrop and Cancel all mean "neither — stop", never one of the
+//   answers. That is what a two-button confirm cannot say: its Cancel IS an answer.
+export function showChoice(message, opts = {}) {
+  return _push({ ...opts, kind: 'choice', message, choices: opts.choices || [] });
+}
+
 // showPrompt(message[, { title, defaultValue, okLabel, cancelLabel, placeholder }]) → Promise<string|null>
 export function showPrompt(message, opts = {}) {
   return _push({ ...opts, kind: 'prompt', message, defaultValue: opts.defaultValue ?? '' });
@@ -87,7 +95,7 @@ export function DialogHost() {
   }, [current?.id]);
 
   // The negative answer for a dialog: confirm → false, prompt → null, alert → undefined (its one exit).
-  const negative = (d) => (d.kind === 'confirm' ? false : d.kind === 'prompt' ? null : undefined);
+  const negative = (d) => (d.kind === 'confirm' ? false : (d.kind === 'prompt' || d.kind === 'choice') ? null : undefined);
 
   // Global keys while a dialog is up. Enter answers positively (submit the prompt / OK / dismiss);
   // Escape answers negatively (Cancel / dismiss). A textarea in the prompt handles its own Enter.
@@ -96,7 +104,7 @@ export function DialogHost() {
     const positive = current.kind === 'confirm' ? true : undefined; // prompt handles Enter on its input
     const onKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); _answer(current.id, negative(current)); }
-      else if (e.key === 'Enter' && current.kind !== 'prompt') { e.preventDefault(); _answer(current.id, positive); }
+      else if (e.key === 'Enter' && current.kind !== 'prompt' && current.kind !== 'choice') { e.preventDefault(); _answer(current.id, positive); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -134,8 +142,15 @@ export function DialogHost() {
             <button className="dlg-cancel" data-testid="dialog-cancel"
                     onClick={() => _answer(current.id, negative(current))}>{current.cancelLabel}</button>
           )}
-          <button ref={okRef} className="dlg-ok" data-testid="dialog-ok"
-                  onClick={() => _answer(current.id, confirmValue)}>{current.okLabel}</button>
+          {kind === 'choice' ? (current.choices || []).map((c, i) => (
+            <button key={String(c.value)} ref={i === 0 ? okRef : undefined}
+                    className={`dlg-ok${c.variant === 'secondary' ? ' dlg-ok-secondary' : ''}`}
+                    data-testid={`dialog-choice-${c.value}`}
+                    onClick={() => _answer(current.id, c.value)}>{c.label}</button>
+          )) : (
+            <button ref={okRef} className="dlg-ok" data-testid="dialog-ok"
+                    onClick={() => _answer(current.id, confirmValue)}>{current.okLabel}</button>
+          )}
         </div>
       </div>
     </div>

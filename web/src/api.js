@@ -510,6 +510,12 @@ export const lintEnv = (envId) => fetch(`/api/environments/${envId}/lint`).then(
 // The READ is GET /xells/:id/env/resolved — it sits with the other env/* reads (env/export) and NOT
 // on the POST's path, which is the asymmetry that made this panel 404 on open for its first outing.
 export const getXellEnvironment = (xellId) => siteCall(`/api/xells/${xellId}/env/resolved`, 'GET');
+// THE XELL'S DEV DATABASE (work item: re-bind after a lost db) — the binding as it stands, which of
+// the three losses it has (if any), and the DEV modes the re-bind control may offer. The POST is the
+// same attach door every other re-target uses (lib/xell-db.js attachXellDb); production couplings
+// are not in the offered set — they stay on their own gated paths.
+export const getXellDb = (xellId) => siteCall(`/api/xells/${xellId}/db`, 'GET');
+export const bindXellDb = (xellId, body) => siteCall(`/api/xells/${xellId}/db`, 'POST', body);
 export const setXellEnvironment = (xellId, environmentId) =>
   siteCall(`/api/xells/${xellId}/environment`, 'POST', { environment_id: environmentId || null });
 // A xell's message history — the manager⇄worker conversation (directives a manager sent, reports a
@@ -920,6 +926,12 @@ export const putMeshConfig = (machineId, body) =>
 export const getMeshStatus = (machineId) =>
   fetch(`/api/machines/${machineId}/mesh-status`).then((r) => jsonOrThrow(r, 'read mesh status'));
 
+// A deploy site's PUBLIC reachability, dialled server-side (lib/ingress-status.js): every hostname
+// in its ingress config, classified against the site's own origin URL as the control — so the one
+// green verdict means "answered AND served the same build as production". Read-only.
+export const getIngressStatus = (siteId) =>
+  fetch(`/api/sites/${siteId}/ingress-status`).then((r) => jsonOrThrow(r, 'read ingress status'));
+
 // ── device xhips (035): mobile devices as a container role ────────────────────
 // The registered SHARED (physical) devices for a project — the pool a xell links from.
 export async function getDevices(projectId) {
@@ -951,9 +963,19 @@ export async function getUsbDevices(machineId, { register = false, projectId = n
 }
 // List the adb devices a machine can see (USB via its adb-host, else the host's network-connected
 // phones), each tagged net|usb and marked whether it's already registered for the project.
-export async function getAdbDevices(machineId, projectId = null) {
-  const r = await fetch(`/api/machines/${machineId}/adb-devices${projectId ? `?project=${encodeURIComponent(projectId)}` : ''}`);
+// `server` (host:port) scans a NAMED adb server over the adb protocol instead — the phone wizard's
+// "via shared adb server" scan (the operator's PC running the share script, or an adb-host).
+export async function getAdbDevices(machineId, projectId = null, server = null) {
+  const qs = new URLSearchParams();
+  if (projectId) qs.set('project', projectId);
+  if (server) qs.set('server', server);
+  const r = await fetch(`/api/machines/${machineId}/adb-devices${qs.size ? `?${qs}` : ''}`);
   return jsonOrThrow(r, 'list adb devices');
+}
+// The downloadable setup script (.bat/.sh) that turns the operator's PC into a shared adb server for
+// a machine — a plain <a download> target, the server sets the attachment headers.
+export function adbShareScriptUrl(machineId, os, port = 5037) {
+  return `/api/machines/${machineId}/adb-share-script?os=${encodeURIComponent(os)}&port=${encodeURIComponent(port)}`;
 }
 // Attach/detach XellCard's device-slot — the only callers of these wrappers — was deleted
 // (TKT-29-3AB6). The server routes they hit (/api/xells/:id/device) stay; the wrappers had no
@@ -1635,3 +1657,8 @@ export async function dismissDoneSuggestion(id, by = 'human@console') {
   return data;
 }
 
+// THE PROD CLOUDFLARE TUNNEL (lib/cloudflare-tunnel.js) — the status-line chip's read, and its ↻:
+// start / repair the tunnel now (the same step every ship runs).
+export const getTunnelStatus = (projectId, { fresh = false } = {}) =>
+  siteCall(`/api/projects/${projectId}/tunnel-status${fresh ? '?fresh=1' : ''}`, 'GET');
+export const startTunnel = (projectId) => siteCall(`/api/projects/${projectId}/tunnel-start`, 'POST');

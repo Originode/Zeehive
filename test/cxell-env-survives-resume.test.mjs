@@ -94,6 +94,11 @@ try {
   ok(parseCageEnvText('X=v\r\n').X === 'v', 'a CRLF file trims the CR');
 
   section('cageEnvForTurn — only the namespaces the queenzee itself wrote');
+  // A TOOL credential's vendor var (EXPO_TOKEN) is forwarded BY NAME; a dispatch vendor's shared
+  // key (ANTHROPIC_AUTH_TOKEN — the cage's OLD credential) still is not.
+  const tool = cageEnvForTurn({ EXPO_TOKEN: 'ex-tok', ANTHROPIC_AUTH_TOKEN: 'old', ZEE_PROVIDERS: 'expo' });
+  ok(tool.EXPO_TOKEN === 'ex-tok' && !('ANTHROPIC_AUTH_TOKEN' in tool) && tool.ZEE_PROVIDERS === 'expo',
+     'EXPO_TOKEN (a tool credential, named by the catalogue) crosses a resume; the vendor shared key does not');
   const fromFull = cageEnvForTurn(parseCageEnvText(readFileSync(FULL_CAGE, 'utf8')));
   ok(fromFull.ZEEHIVE_XELL_TOKEN === 'cage-ident-tok' && fromFull.ZEE_PROVIDERS === 'deepseek,claude'
      && fromFull.GIT_AUTHOR_NAME === 'quiet-ember-569521',

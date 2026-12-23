@@ -107,6 +107,30 @@ section('a mis-attributed token is refused, never injected under the wrong provi
   ok(sk2.length === 0, 'an unattributable token is never refused — the guard only fires on what it can NAME');
 }
 
+section('a TOOL credential (expo) is in the set AND under its own vendor var; github still is not');
+{
+  const EXPO_TOK = fakeTokens.expo();
+  const { env, skipped } = everyProviderEnv([
+    { provider: 'expo', token: EXPO_TOK, label: 'robot', paused: false },
+    { provider: 'github', token: fakeTokens.github(), paused: false },
+    { provider: 'claude', token: CLAUDE_TOK, paused: false },
+  ]);
+  ok(env.ZEE_PROVIDER_EXPO_TOKEN === EXPO_TOK, 'expo: the token rides the namespaced var');
+  ok(env.EXPO_TOKEN === EXPO_TOK, 'expo: AND the vendor var eas/npx expo read directly (cage.env)');
+  ok(env.ZEE_PROVIDERS === 'claude,expo', `the manifest lists it in PROVIDERS order, github absent (${env.ZEE_PROVIDERS})`);
+  ok(!Object.keys(env).some((k) => /GITHUB/.test(k)), 'github is still never in the set');
+  ok(skipped.length === 0, 'nothing skipped');
+  const run = providerRunEnvFromAccount({ provider: 'expo', token: EXPO_TOK, label: 'robot' });
+  ok(run.env.EXPO_TOKEN === EXPO_TOK && run.bin === null && run.auth_setup === null,
+     '--export for a tool credential is the vendor var alone: no adapter, no bin, nothing to install');
+  let refused = null;
+  try { providerRunEnvFromAccount({ provider: 'expo', token: CLAUDE_TOK }); } catch (e) { refused = e.message; }
+  ok(refused && /claude/i.test(refused), `a claude token under expo is refused by the same guard (${refused})`);
+  let gh = null;
+  try { providerRunEnvFromAccount({ provider: 'github', token: fakeTokens.github() }); } catch (e) { gh = e.message; }
+  ok(gh && /no zee runtime/.test(gh), 'github (infra, no cage var) is still refused a runnable env');
+}
+
 section('the read model — label and masked hint ride alongside');
 {
   const { env } = everyProviderEnv([A('claude', CLAUDE_TOK, { label: 'work sub', hint: 'sk-ant-oat01-…CAAA' })]);

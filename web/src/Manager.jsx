@@ -12,7 +12,9 @@
 //                        prod, for the same reason: a running agent's work is on the other side of it.
 import React, { useState } from 'react';
 import { addManagerZee, decideDoneSuggestion, dismissDoneSuggestion } from './api.js';
-import { showAlert, showPrompt } from './Dialog.jsx';
+import { showAlert, showChoice, showPrompt } from './Dialog.jsx';
+import { patchWorkItem } from './work/workApi.js';
+import { shouldAskWorkItemDone, workItemDoneQuestion, workItemChoices, workItemStatusFor } from './hive/workNode.js';
 import Dispatch from './Dispatch.jsx';
 
 const ago = (ts) => {
@@ -75,7 +77,7 @@ export function AddManagerButton({ projectId, projectName, onAdded }) {
 }
 
 // ── "this xell is finished" (a manager's suggestion; a human decides) ────────
-export function DoneSuggestionCard({ req, onDone }) {
+export function DoneSuggestionCard({ req, onDone, workItem = null }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const target = req.live_target_slug || req.target_slug || 'that xell';
@@ -116,9 +118,27 @@ export function DoneSuggestionCard({ req, onDone }) {
         { okLabel: 'Close it anyway', variant: 'danger', placeholder: 'CLOSE' });
       if (String(typed || '').trim().toUpperCase() !== 'CLOSE') return;
     }
+    // The xell's WORK ITEM is a separate decision from closing the xell (hive/workNode.js): ask
+    // whether the task/activity it carried is completed, and apply a Yes only once the xell is
+    // actually closed — a held or refused approval leaves the card open.
+    let itemAnswer = null;
+    if (decision === 'approve' && shouldAskWorkItemDone(workItem)) {
+      itemAnswer = await showChoice(workItemDoneQuestion(workItem, target),
+        { title: `Is the ${workItem.kind} completed?`, choices: workItemChoices(workItem), cancelLabel: 'Cancel' });
+      if (!itemAnswer) return;   // neither answer — stop, nothing decided
+    }
+    const itemTo = workItemStatusFor(workItem, itemAnswer);
     setBusy(true); setErr(null);
     try {
       const r = await decideDoneSuggestion(req.id, decision, 'human@console', force);
+      const closed = decision === 'approve' && r?.result?.ok === true && !r?.refused;
+      if (itemTo && closed) {
+        try { await patchWorkItem(workItem.id, { status: itemTo, actor: 'human@console' }); }
+        catch (e) { setErr(`${target} was closed, but its ${workItem.kind} “${workItem.title}” could not be set to ${itemTo}: ${e.message}`); }
+      } else if (itemTo && (r?.held || r?.result?.held)) {
+        showAlert(`${target} is not closed yet (it is mid-turn), so its ${workItem.kind} “${workItem.title}” was not changed. `
+          + 'Set it from its node in the honeycomb once the xell is gone.');
+      }
       // REFUSED is not decided: the server held the suggestion (or put it back to pending) with its
       // reason, so the card is still here — say why, rather than letting a refusal read as a close.
       // A HELD refusal (r.held) is not an error to flash: the decision was recorded as approved-held

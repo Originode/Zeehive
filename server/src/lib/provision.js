@@ -515,18 +515,23 @@ export async function resolveXellDsn(xell, project, containers = []) {
         + 'the binding does not mean');
     }
   }
-  // …else the xell's OWN db container, when it has one.
-  if (!dbUrl && !bindingIsProd) {
-    const own = containers.find((c) => c.role === 'db') || null;
-    dbUrl = own?.conn_ref || null;
-    dbPw = own?.conn_pw || null;
-    dbOwned = !!dbUrl;
-    if (dbUrl) source = 'own-db-container';
-  }
-  // db-clone: no owned db container, but its OWN database (db_instance row) inside the shared
-  // dev postgres — the shared container's conn_ref with the database name swapped for the
-  // clone's. The bare conn_ref must never be emitted for a clone xell: it names the SHARED db.
-  if (!dbUrl && xell.db_coupling === 'db-clone') {
+  // THE COUPLING DECIDES WHICH SOURCE IS AUTHORITATIVE — then the OWN db container is the fallback.
+  //
+  // It used to be "any owned db container first", which was only true while db-isolated was the one
+  // way to get one. A re-bind AWAY from db-isolated leaves that container row owned by the xell
+  // (attachXellDb re-points the LINK, it does not decommission a container — that is a human's
+  // decommission, and silently dropping it would leak a running database), so the owned-first order
+  // kept projecting the database the xell had just LEFT while xell.db_coupling and the link said
+  // otherwise: a re-bind that reports success and changes nothing in .zeehive.env. Seen live in
+  // test/xell-db-rebind.test.mjs — db-isolated → db-shared-dev kept the dead isolated DSN.
+  // So each dev coupling resolves from ITS OWN source below, and only a coupling that names no
+  // source (legacy rows) falls through to the owned container. "No database" stays a fixable state;
+  // a wrong one is silent.
+  //
+  // db-clone: its OWN database (db_instance row) inside the shared dev postgres — the shared
+  // container's conn_ref with the database name swapped for the clone's. The bare conn_ref must
+  // never be emitted for a clone xell: it names the SHARED db.
+  if (!dbUrl && !bindingIsProd && xell.db_coupling === 'db-clone') {
     const inst = await one(
       `SELECT di.name, c.conn_ref, c.conn_pw FROM db_instance di JOIN container c ON c.id = di.container_id
         WHERE di.owner_xell_id=$1 AND di.kind='clone' AND c.conn_ref IS NOT NULL LIMIT 1`, [xellId]);
@@ -549,7 +554,7 @@ export async function resolveXellDsn(xell, project, containers = []) {
   // pins DATABASE_URL to its db alias for the containers, so the extra line only hands the zee a
   // working address and never changes what the stack resolves. The §6.2 guard still applies
   // unchanged (the reader-binding exemption in writeXellEnv is about the COUPLING, not the runner).
-  if (!dbUrl && xell.db_coupling === 'db-shared-dev') {
+  if (!dbUrl && !bindingIsProd && xell.db_coupling === 'db-shared-dev') {
     const used = await one(
       `SELECT c.conn_ref, c.conn_pw, c.host, c.host_port, c.docker_ctx
          FROM xell_uses_container xuc JOIN container c ON c.id = xuc.container_id
@@ -563,6 +568,15 @@ export async function resolveXellDsn(xell, project, containers = []) {
       const dsn = derivedTcpDsn(used, await dbIdentity(xell.project_id));
       if (dsn) { dbUrl = dsn; dbPw = used.conn_pw || null; source = 'shared-dev-derived'; }
     }
+  }
+  // …else the xell's OWN db container, when it has one — db-isolated, and any legacy row whose
+  // coupling names no other source. A FALLBACK now, never the first answer (see above).
+  if (!dbUrl && !bindingIsProd) {
+    const own = containers.find((c) => c.role === 'db') || null;
+    dbUrl = own?.conn_ref || null;
+    dbPw = own?.conn_pw || null;
+    dbOwned = !!dbUrl;
+    if (dbUrl) source = 'own-db-container';
   }
   // The password the projected DSN carries: per-container conn_pw when recorded (authoritative),
   // else the manifest credential ONLY for an owned per-xell db — the database this code created

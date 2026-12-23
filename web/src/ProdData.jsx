@@ -16,6 +16,7 @@
 import React, { useState, useEffect } from 'react';
 import { decideProdBind, decideProdSeed, seedRequestSql, dismissSeed } from './api.js';
 import { showConfirm, showPrompt } from './Dialog.jsx';
+import XellLink from './XellLink.jsx';
 
 const ago = (ts) => {
   if (!ts) return '';
@@ -54,7 +55,7 @@ export function ProdBindCard({ req, onDone }) {
     <div className="land-card prod-ask">
       <div className="land-head">
         <span className="land-what">
-          <b>{req.xell_slug || 'a zee'}</b> is asking for the <b>PRODUCTION database</b>
+          <XellLink id={req.xell_id} slug={req.xell_slug} fallback="a zee" /> is asking for the <b>PRODUCTION database</b>
         </span>
       </div>
       <div className="land-meta">{ago(req.requested_at)} · prod DATA, not prod code</div>
@@ -119,10 +120,10 @@ export function SeedCard({ req, onDone, onDismiss }) {
     <div className={`land-card prod-ask seed${done ? ' approved' : ''}`}>
       <div className="land-head">
         <span className="land-what">
-          {pending && <><b>{req.xell_slug || 'a zee'}</b> wants to <b>SEED production</b></>}
-          {running && <><b>{req.xell_slug || 'a zee'}</b> — seeding production…</>}
-          {done && <>✓ production seeded from <b>{req.xell_slug || 'a zee'}</b></>}
-          {failed && <>✗ seed FAILED for <b>{req.xell_slug || 'a zee'}</b></>}
+          {pending && <><XellLink id={req.xell_id} slug={req.xell_slug} fallback="a zee" /> wants to <b>SEED production</b></>}
+          {running && <><XellLink id={req.xell_id} slug={req.xell_slug} fallback="a zee" /> — seeding production…</>}
+          {done && <>✓ production seeded from <XellLink id={req.xell_id} slug={req.xell_slug} fallback="a zee" /></>}
+          {failed && <>✗ seed FAILED for <XellLink id={req.xell_id} slug={req.xell_slug} fallback="a zee" /></>}
         </span>
         {onDismiss && (done || failed) && (
           <button className="land-x" onClick={() => onDismiss(req.id)}

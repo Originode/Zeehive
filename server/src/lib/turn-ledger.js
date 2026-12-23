@@ -213,6 +213,26 @@ export function extractCaptureFromEvent(raw) {
 // classification and returns it newest-first: [{ ts, kind: 'conversation'|'thinking', text, turn_id }].
 // The mobile chat's Chat tab renders these as the zee's speech WITHOUT the zee calling any tool —
 // the feed captured it while the zee worked. Best-effort like every observability read.
+// A RESUMED TURN'S FEED, recorded when it ends. A spawned turn streams its stream-json events into
+// session_event as they happen (intake.js → recordFeedEvent); a RESUMED one (nudge.js — every
+// message to a finished zee, every landing/ship continuation) runs as one docker exec whose stdout
+// is the same stream-json, and nothing ever recorded it. So the zee's ANSWER to a message never
+// reached the captured conversation the mobile chat reads ("messages don't reach the agent", 2026-11-26
+// — they did; the reply was what went missing). This replays the finished exec's stdout, line by
+// line, in order, through the same writer. Unparseable lines are skipped; never throws.
+export async function recordTurnOutput({ turnId, zeeId = null, xellId = null, sessionId = null, out = '' } = {}) {
+  if (!turnId || !out) return 0;
+  let n = 0;
+  for (const line of String(out).split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('{')) continue;
+    let ev;
+    try { ev = JSON.parse(t); } catch { continue; }
+    if (await recordFeedEvent({ turnId, zeeId, xellId, event: ev, sessionId, budget: false })) n += 1;
+  }
+  return n;
+}
+
 export async function conversationForXell(xellId, { limit = 100 } = {}) {
   if (!xellId) return [];
   try {
@@ -498,14 +518,17 @@ async function warnTurnBudget(turnId, xellId, tokens) {
  *
  * @param {{ turnId: string, zeeId?: string, xellId?: string, event: object, sessionId?: string }} args
  */
-export async function recordFeedEvent({ turnId, zeeId = null, xellId = null, event = null, sessionId = null } = {}) {
+export async function recordFeedEvent({ turnId, zeeId = null, xellId = null, event = null, sessionId = null,
+                                        budget = true } = {}) {
   if (!turnId || !event?.type || event.type === 'system') return null;
+  // budget:false — a REPLAY of a turn that has already ENDED (recordTurnOutput below). Its warning
+  // would arrive after the fact and, delivered to an idle zee, would START another turn.
   // TURN BUDGET — count this event's tokens toward the turn's running total and warn ONCE when the
   // threshold crosses. Best-effort, never throws, and NEVER ends the turn: the vendor's ceiling does
   // that; our job is to warn a zee before it arrives so it can land what it has. Awaited here so a
   // caller that awaits recordFeedEvent sees the warning's row update deterministically — the live
   // feed callers (intake.js) fire-and-forget, so this never blocks a stream.
-  await accumulateTurnBudget(turnId, xellId, event);
+  if (budget) await accumulateTurnBudget(turnId, xellId, event);
   const toolName = event.type === 'assistant'
     && event.message?.content?.[0]?.type === 'tool_use'
     ? (event.message.content[0].name || null)

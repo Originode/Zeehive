@@ -36,7 +36,10 @@ the only place a token is ever injected under a provider's name is the one it wa
 
 - **paused accounts** — only the freshest ACTIVE (non-paused) account per provider;
 - **github** — `dispatch:false`: the GitHub PAT is an infra credential that drives clone/pull, and it
-  must never reach a vendor CLI;
+  must never reach a vendor CLI. (A **tool credential** is different: `expo` is `dispatch:false` too —
+  no zee runs ON it — but it carries `cage: { env: 'EXPO_TOKEN' }`, so it IS in the set, under
+  `ZEE_PROVIDER_EXPO_TOKEN` **and** under the vendor's own `EXPO_TOKEN`, which `eas`/`npx expo` read
+  directly. A resumed turn forwards that exact name too, beside the `ZEE_` prefixes.);
 - **a mis-attributed token** — one that `credentialVendorMismatch` can NAME as another vendor's is
   skipped (and logged by the spawn), never injected under the wrong provider's name. The guard is the
   same one the active vendor's env goes through — a cage carrying every key makes it MORE

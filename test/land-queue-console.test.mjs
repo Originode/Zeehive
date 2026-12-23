@@ -68,10 +68,11 @@ const tmp = resolve(here, '..', 'web/src/.land-queue.test-build.mjs');
 writeFileSync(tmp, transformSync(read('web/src/Landing.jsx'), { loader: 'jsx', format: 'esm' }).code
   // The component's siblings are irrelevant to what a human READS and drag in the whole app, so each
   // import is stubbed with just the names it brought (one blanket stub would redeclare them).
-  .replace(/import[^\n]*\.\/(api|Dialog|DiffViewer)\.jsx?['"];?/g, (_m, mod) => ({
+  .replace(/import[^\n]*\.\/(api|Dialog|DiffViewer|XellLink)\.jsx?['"];?/g, (_m, mod) => ({
     api: 'const decideLanding=()=>{},withdrawLanding=()=>{};',
     Dialog: 'const showConfirm=()=>{};',
     DiffViewer: 'const showDiff=()=>{};',
+    XellLink: 'const XellLink=(p)=>p.slug||null;',   // the clickable name (xell-link.test.mjs) renders as its slug
   }[mod])));
 let LandCard, LandingPanel;
 try {

@@ -65,7 +65,7 @@ try {
   ok(/3 commits from 2 xells/.test(full), 'the summary names the count and xell count');
   ok(/2 are yours/.test(full), 'the summary names how many are the requester\'s');
   ok(/abcdefa/.test(full) && /feat: ship the payload/.test(full), 'a commit\'s sha + subject render');
-  ok(/landed by payload-c/.test(full), 'the commit says WHO landed it');
+  ok(/landed by (<button[^>]*>)?payload-c/.test(full), 'the commit says WHO landed it (as a clickable XellLink)');
   ok(/#65/.test(full) && /C ships the payload/.test(full), 'the commit carries its ticket + work item');
   ok(/landed by unknown/.test(full), 'an unattributed commit degrades to "unknown", not a blank');
 

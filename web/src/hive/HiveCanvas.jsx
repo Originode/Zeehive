@@ -5,6 +5,8 @@ import { isManagerXell, isRouterXell, crewLinks, relatedTo, focusIdOf, hexDim, r
 import { providerArtOf } from '../providerArt.js';
 import { harnessGear, drawGearLayer } from '../harnessGear.js';
 import { PLUS_MENU_OPTIONS, WORK_NODE_OPTIONS } from './plusMenu.js';
+import { isOpenWorkItem, workNodeMenuItems } from './workNode.js';
+import { xellDbBinding, devDbMenuLabel } from '../dbBinding.js';
 
 // ── palette ───────────────────────────────────────────────────────────────────
 const COL = {
@@ -30,6 +32,10 @@ const QZ = { fill: '#20180a', stroke: '#e8b34b', text: '#f2c76b', line: '#e8b34b
 // SHIP arrows are the exception: they stay for the whole deploy (sticky), driven by fleet.shipping
 // status rather than this TTL — a 45-minute prod build must not go dark after 3.8 seconds.
 const QZ_LINE_MS = 3800;
+// How far a press may travel and still be a CLICK rather than a pan (canvas px, |dx|+|dy|). A mouse
+// is steady; a fingertip tap routinely drifts 5-10px between down and up.
+const MOUSE_TAP_SLOP = 4;
+const TOUCH_TAP_SLOP = 14;
 const QZ_LINE_MAX = 14;
 // The QUEENZEE node's brand mark — static asset next to the provider coins under public/.
 const QZ_LOGO = '/zeehive-logo.svg';
@@ -184,6 +190,12 @@ export function managerCard(x, crew = []) {
 // proof_error when the burn-in found a broken chip. A dirty hexagon without the named check sends
 // a human looking; with it, they know what to DO.
 export function xellTooltipParts(x) {
+  // A LOST DEV DATABASE is a fault of its own: xell.db_coupling still claims a binding while
+  // nothing serves it, and the preflight may not have run since (a vacant xell, or a db dropped
+  // under a working one). Naming it HERE is what sends an operator to the bind/re-bind row instead
+  // of into the zee's session. Null when the binding is intact — including on production, whose
+  // database is not a dev binding.
+  const dbBinding = xellDbBinding(x);
   return {
     head: x?.slug || '—',
     role: x?.zee_type === 'manager' ? '⬢ manager' : 'worker',
@@ -191,6 +203,7 @@ export function xellTooltipParts(x) {
     directive: x?.task_text ? firstLine(x.task_text) : null,
     status: hiveStatusLabel(x),
     fault: x?.preflight_error || x?.proof_error || null,
+    dbFault: dbBinding.lost ? `this xell has lost its dev database — ${dbBinding.lostLabel}` : null,
   };
 }
 
@@ -692,7 +705,11 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
                                     // dispatch composer, the manager variant, the work tracker, or a
                                     // new work node). kind ∈ 'prompt'|'manager'|'ticket'|'project'
                                     // |'activity'|'task'.
-                                    onPlusAction }) {
+                                    onPlusAction,
+                                    // ── a task/activity hexagon's right-click menu ───────────────
+                                    // onNodeAction(verb, item) — verb ∈ 'open'|'deploy'|'done'|'cancel'
+                                    // (hive/workNode.js#workNodeMenuItems); App owns every confirm.
+                                    onNodeAction }) {
   const wrapRef = useRef(null);
   const canvasRef = useRef(null);
   const geomRef = useRef({ hexes: [], harnesses: [], flower: null, buttons: null, containers: null, plus: null });
@@ -714,6 +731,8 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
   const [ctxXell, setCtxXell] = useState(null);
   // ── the QUEENZEE node's right-click menu (DOM, like the xell one): {x,y} at the cursor ──
   const [ctxQueenzee, setCtxQueenzee] = useState(null);
+  // A vacant TASK/ACTIVITY hexagon's right-click menu ({ x, y, id }) — the node's own verbs.
+  const [ctxNode, setCtxNode] = useState(null);
   // ── the '+ hexagon' create menu (DOM, like the context menus): null closed | {x,y} open. The
   //    menu has a MAIN level (prompt/manager/ticket/work_node) and, under work_node, a SUB level
   //    (project/activity/task) — both are clickable DOM, never canvas-painted buttons. ──
@@ -776,6 +795,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
         fault.className = 'hive-xt-fault';
         fault.textContent = `⚠ ${parts.fault}`;
         tip.el.appendChild(fault);
+      }
+      // A LOST DEV DATABASE, named with the way back: the right-click row is the door
+      // (xellContextMenuItems → the bind / re-bind panel).
+      if (parts.dbFault) {
+        const dbf = document.createElement('div');
+        dbf.className = 'hive-xt-fault';
+        dbf.textContent = `🛢 ${parts.dbFault} — right-click → Bind dev database`;
+        tip.el.appendChild(dbf);
       }
     }
     const bb = wrapRef.current?.getBoundingClientRect();
@@ -1351,12 +1378,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     // opened it; the browser fires contextmenu after pointerdown, so closing here would race it).
     // The + menu closes the same way; a click on the + hexagon itself reopens it in onPointerUp.
     if (ctxXell && e.button === 0) setCtxXell(null);
+    if (ctxNode && e.button === 0) setCtxNode(null);
     if (ctxQueenzee && e.button === 0) setCtxQueenzee(null);
     if (plusMenu && e.button === 0) setPlusMenu(null);
     const [mx, my] = relPos(e);
     pointersRef.current.set(e.pointerId, { x: mx, y: my });
     if (pointersRef.current.size === 1) {
-      dragRef.current = { mx, my, vx: viewRef.current.x, vy: viewRef.current.y, moved: false };
+      dragRef.current = { mx, my, vx: viewRef.current.x, vy: viewRef.current.y, moved: false,
+                          touch: e.pointerType === 'touch' || e.pointerType === 'pen' };
       pinchRef.current = null;
     } else {
       // second (or later) finger: hand the gesture over to the pinch
@@ -1385,7 +1414,10 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     }
     const d = dragRef.current;
     if (d) {
-      if (Math.abs(mx - d.mx) + Math.abs(my - d.my) > 4) d.moved = true;
+      // A finger is not a mouse: a TAP wobbles several px between down and up, and at the mouse's
+      // 4px every such tap became a tiny PAN — the honeycomb nudged and the click never fired, which
+      // read on a phone as "something is on top of the hexagons eating my taps". Touch gets a slop.
+      if (Math.abs(mx - d.mx) + Math.abs(my - d.my) > (d.touch ? TOUCH_TAP_SLOP : MOUSE_TAP_SLOP)) d.moved = true;
       if (d.moved) {
         viewRef.current.x = d.vx + (mx - d.mx);
         viewRef.current.y = d.vy + (my - d.my);
@@ -1492,7 +1524,7 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
   // Open the + hexagon's create menu at the cursor, closing any other menu (one menu at a time —
   // the same rule the xell/queenzee context menus follow). The menu starts at its MAIN level.
   const openPlusMenu = (e) => {
-    setCtxXell(null); setCtxQueenzee(null);
+    setCtxXell(null); setCtxQueenzee(null); setCtxNode(null);
     setPlusSub(false);
     setPlusMenu({ x: e.clientX, y: e.clientY });
   };
@@ -1515,6 +1547,12 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
     const d = dragRef.current;
     dragRef.current = null;
     canvasRef.current.style.cursor = 'default';
+    // A finger has no hover: the tooltips a touch drew while it was down would otherwise stay
+    // pinned over the honeycomb after the finger lifted (there is no mouseleave to clear them).
+    if (e.pointerType === 'touch') {
+      hideXellTooltip();
+      if (tipRef.current.el) { tipRef.current.kind = null; tipRef.current.el.style.display = 'none'; }
+    }
     if (wasPinching) return;                                 // a lifted pinch finger is not a click
     if (d?.moved) return;                                    // it was a pan, not a click
     if (e.button !== 0) return;                              // a RIGHT release is the context menu's, not a click
@@ -1645,15 +1683,24 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       }
     }
     const hx = hitHex(wx, wy);
-    if (hx && !xellOf(hx.id)?.hex_kind) {   // a work-node/project cell has no xell verbs to offer
+    const cell = hx ? xellOf(hx.id) : null;
+    if (hx && !cell?.hex_kind) {   // a work-node/project cell has no xell verbs to offer
       e.preventDefault(); e.stopPropagation();
+      setCtxNode(null);
       setCtxXell({ x: e.clientX, y: e.clientY, id: hx.id });
+      return;
+    }
+    // a vacant TASK/ACTIVITY seat → its own menu (open · assign zee · mark done · cancel)
+    if (cell?.hex_kind === 'worknode' && workNodeMenuItems(cell.work_item).length) {
+      e.preventDefault(); e.stopPropagation();
+      setCtxXell(null);
+      setCtxNode({ x: e.clientX, y: e.clientY, id: hx.id });
       return;
     }
     // right-click on the QUEENZEE node (or its logs button) → the queenzee context menu
     if (hitQueenzee(wx, wy) || hitQueenzeeLogs(wx, wy)) {
       e.preventDefault(); e.stopPropagation();
-      setCtxXell(null);
+      setCtxXell(null); setCtxNode(null);
       setCtxQueenzee({ x: e.clientX, y: e.clientY });
       return;
     }
@@ -1678,13 +1725,14 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       if (e.key === 'Escape') {
         if (plusMenu) { setPlusMenu(null); setPlusSub(false); return; }   // dismiss the menu first
         if (ctxXell) { setCtxXell(null); return; }   // dismiss the menu first — never reset the view for it
+        if (ctxNode) { setCtxNode(null); return; }
         if (expandedId) setExpandedId(null);
         else { viewRef.current = { x: 0, y: 0, k: 1 }; draw(); }   // Esc with nothing open: reset view
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [expandedId, draw, ctxXell, plusMenu]);
+  }, [expandedId, draw, ctxXell, ctxNode, plusMenu]);
 
   // Close the xell context menu on any outside interaction — the same close-on-anything the container
   // context menu uses (App.jsx): click, another contextmenu, scroll, Escape. Attached only while the
@@ -1704,6 +1752,23 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
       window.removeEventListener('keydown', onKey);
     };
   }, [ctxXell]);
+
+  // Same close-on-anything for a task/activity hexagon's menu.
+  useEffect(() => {
+    if (!ctxNode) return;
+    const close = () => setCtxNode(null);
+    const onKey = (e) => e.key === 'Escape' && close();
+    document.addEventListener('click', close);
+    document.addEventListener('contextmenu', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('click', close);
+      document.removeEventListener('contextmenu', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxNode]);
 
   // Same close-on-anything for the QUEENZEE node's menu.
   useEffect(() => {
@@ -1784,6 +1849,29 @@ export default function HiveCanvas({ xells, diffs, timeline, orientation, honeyS
             {items.map((it) => (
               <button key={it.kind} role="menuitem" className={it.tone === 'danger' ? 'ctxitem-danger' : ''}
                       onClick={() => { setCtxXell(null); onAction?.(it.kind, x, diff); }}>
+                {it.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+      {/* A TASK/ACTIVITY hexagon's right-click menu — the node's own verbs (the same list the level
+          bar draws for the node you stand in), dispatched to App's runNodeAction. */}
+      {ctxNode && (() => {
+        const cell = (xells || []).find((xx) => xx.id === ctxNode.id);
+        const item = cell?.work_item;
+        const items = workNodeMenuItems(item);
+        if (!items.length) return null;
+        return (
+          <div className="ctxmenu hive-node-ctx" style={{ left: ctxNode.x, top: ctxNode.y }} role="menu"
+               data-testid="hive-node-ctx"
+               onClick={(e) => e.stopPropagation()}
+               onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
+            <div className="ctxhead">{item.title} <span className="ctxsub">· {item.kind} · {item.status_label || item.status}</span></div>
+            {items.map((it) => (
+              <button key={it.kind} role="menuitem" title={it.title}
+                      className={it.tone === 'danger' ? 'ctxitem-danger' : ''}
+                      onClick={() => { setCtxNode(null); onNodeAction?.(it.kind, item); }}>
                 {it.label}
               </button>
             ))}
@@ -3175,6 +3263,14 @@ export function xellContextMenuItems(x, diff) {
       items.push({ kind: 'sendShip', label: '🚀 Send “zee ship” to zee', tone: '' });
     }
   }
+  // THE DEV DATABASE — what this xell is bound to, and the repair when it has LOST it. Only a
+  // non-production xell: a prod xell's database is not a dev binding, and re-pointing one is its own
+  // gated path. A LOST binding LEADS the menu, because it is the one state nothing else on the
+  // hexagon can show — a dropped clone database and a healthy shared db draw exactly the same
+  // containers facet. A healthy binding sits with the machine verbs instead (below, after the
+  // read-only diff petals), where it is an ordinary action rather than an alarm.
+  const dbBinding = x.is_production ? null : xellDbBinding(x);
+  if (dbBinding?.lost) items.push({ kind: 'database', label: devDbMenuLabel(x), tone: 'danger' });
   // The two DIFF petals (commit/source stat, own stat) open the diff viewer on a worker's flower; a
   // manager's petals 5/6 are CREW and PROD·AGE instead, so a manager gets neither (same rule as
   // diffPetal()). Production keeps only the SOURCE side — "what is deployed vs the origin mirror" —
@@ -3182,6 +3278,9 @@ export function xellContextMenuItems(x, diff) {
   if (!isManagerXell(x)) {
     if (!x.is_production) items.push({ kind: 'owndiff', label: '↔ Own diff', tone: '' });
     items.push({ kind: 'srcdiff', label: '↔ Source diff', tone: '' });
+  }
+  if (dbBinding && !dbBinding.lost && !dbBinding.bindingIsProd) {
+    items.push({ kind: 'database', label: devDbMenuLabel(x), tone: '' });
   }
   for (const [, kinds] of Object.entries(petalVerbs(x, diff))) {
     for (const kind of kinds || []) {
@@ -3191,6 +3290,11 @@ export function xellContextMenuItems(x, diff) {
         tone: VERB_MENU_TONE[kind] || '',
       });
     }
+  }
+  // THE XELL'S WORK ITEM — closing the task/activity it carries is its own decision, separate from
+  // tearing the xell down (hive/workNode.js). Offered only for an OPEN task/activity.
+  if (!x.is_production && isOpenWorkItem(x.work_item)) {
+    items.push({ kind: 'workDone', label: `✓ Mark its ${x.work_item.kind} done (keep the xell)`, tone: '' });
   }
   return items;
 }

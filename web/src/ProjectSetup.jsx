@@ -170,6 +170,14 @@ function CreateForm({ onCreated, nested = null }) {
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true); setErr(null); setProg(null);
+    // A sub-project is created FROM a project (the honeycomb's "+ project" inside a project, or
+    // the ＋ on a project row in the switcher). Without that parent the row could not be persisted
+    // as a child (263), so refuse here rather than silently onboard a top-level project.
+    if (nested && !nested.parent_project_id) {
+      setBusy(false);
+      setErr('This onboarding is missing the parent project — close it and start again from the parent project.');
+      return;
+    }
     // A NESTED project's folder must sit INSIDE the parent's repo tree — the browse picker already
     // confines to it, but the path field is free text, so say the same thing here: a path that
     // escapes the parent is refused with a sentence, not sent to the server to discover.
@@ -191,9 +199,10 @@ function CreateForm({ onCreated, nested = null }) {
         name: f.name.trim(), main_branch: f.main_branch.trim() || 'main',
         docker_ctx_dev: f.docker_ctx_dev.trim() || null, dev_host_ip: f.dev_host_ip.trim() || null,
         docker_ctx_prod: f.docker_ctx_prod.trim() || null, prod_host_ip: f.prod_host_ip.trim() || null,
-        // a NESTED project carries HOW its repo joins the parent's git; a top-level project leaves
-        // it null (the server's createProject defaults the empty string to null).
-        ...(nested ? { git_behavior: gitBehavior } : {}),
+        // a NESTED project carries WHICH project is its parent and HOW its repo joins that
+        // parent's git (migration 263); a top-level project carries neither (the server refuses
+        // the half-pair — git_behavior without a parent).
+        ...(nested ? { git_behavior: gitBehavior, parent_project_id: nested.parent_project_id || null } : {}),
       };
       const p = source === 'clone'
         ? await cloneProject({ ...common, remote_url: c.remote_url.trim(), dest: c.dest.trim() || null, token: c.token.trim() || null })
@@ -296,11 +305,13 @@ function CreateForm({ onCreated, nested = null }) {
           long after this dialog is gone. */}
       {nested && (
         <div className="setup-sec nested-proj" data-testid="nested-project">
-          <h3>Nested project <span className="pc">inside {nested.parent_name || 'this project'}</span></h3>
+          <h3>Sub-project <span className="pc">inside {nested.parent_name || 'this project'}</span></h3>
           <p className="pc">
             This project will live INSIDE the parent's repo tree — a sub-project of a monorepo.
             Its folder is confined to{' '}
-            <span className="mono">{nested.parent_repo_root || 'the parent repo'}</span>.
+            <span className="mono">{nested.parent_repo_root || 'the parent repo'}</span>, and the
+            parent link is persisted on the project row (<span className="mono">parent_project_id</span>),
+            so the console keeps showing it under its parent after this dialog is gone.
           </p>
           <label className="nested-git-label">How does the new repo join the parent's git?</label>
           <div className="nested-git-opts">
@@ -314,7 +325,8 @@ function CreateForm({ onCreated, nested = null }) {
               </label>
             ))}
           </div>
-          <p className="pc">persisted as <span className="mono">git_behavior = {gitBehaviorLabel(gitBehavior)}</span> on the project row</p>
+          <p className="pc">persisted as <span className="mono">parent_project_id = {nested.parent_project_id}</span>{' '}
+            and <span className="mono">git_behavior = {gitBehaviorLabel(gitBehavior)}</span> on the project row</p>
         </div>
       )}
       <h3>Deployment</h3>
@@ -1932,6 +1944,11 @@ function SiteEditor({ site, run, busy }) {
     docker_endpoint: site.docker_endpoint || '',
     kind: site.ingress?.kind || 'lan', public_url: site.ingress?.public_url || '',
     provider_container: site.ingress?.provider_container || '', notes: site.ingress?.notes || '',
+    // The hostnames this site serves, edited as ONE TEXT (one per line) rather than a row
+    // builder: a tunnel's subdomain list is pasted far more often than it is typed, and the
+    // server validates each hostname by name on save.
+    domains: (site.ingress?.domains || []).map((d) => (typeof d === 'string' ? d : d?.host)).filter(Boolean).join('\n'),
+    origin_url: site.ingress?.origin_url || '',
   });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const save = () => run(() => updateSite(site.id, {
@@ -1941,6 +1958,11 @@ function SiteEditor({ site, run, busy }) {
       ...(site.ingress || {}), kind: f.kind,
       public_url: f.public_url.trim() || undefined,
       provider_container: f.provider_container.trim() || undefined,
+      // Split on newlines OR commas so a pasted list works either way; an empty list is sent as
+      // undefined (absent), never [] — the probe reads 'no domains' from absence.
+      domains: f.domains.split(/[\n,]+/).map((d) => d.trim()).filter(Boolean).length
+        ? f.domains.split(/[\n,]+/).map((d) => d.trim()).filter(Boolean) : undefined,
+      origin_url: f.origin_url.trim() || undefined,
       notes: f.notes.trim() || undefined,
     },
   }));
@@ -1974,6 +1996,17 @@ function SiteEditor({ site, run, busy }) {
             </select>
           </label>
           <label>Public URL / DNS<input value={f.public_url} onChange={set('public_url')} placeholder="https://app.example.com" /></label>
+          {/* The hostnames this provider serves, and the ORIGIN it forwards to. The origin is not
+              decoration: it is the CONTROL the reachability probe compares a public reply against,
+              so without it an answering hostname can only ever read "unverified", never green.
+              It is also the field that fixes the commonest tunnel fault — a route pointing at a
+              `localhost` the tunnel container does not share with the app. */}
+          <label>Domains / subdomains <span className="pc">(one per line — every one is dialled)</span>
+            <textarea rows={3} value={f.domains} onChange={set('domains')}
+                      placeholder={'app.example.com\nconsole.example.com'} /></label>
+          <label>Origin URL <span className="pc">(what the tunnel/proxy forwards to — and the probe's control)</span>
+            <input value={f.origin_url} onChange={set('origin_url')} placeholder="http://10.1.0.15:5180"
+                   title="The address that actually serves the app, reachable FROM WHERE THE TUNNEL RUNS. A cloudflared container resolves localhost to itself, not to the host — and not at all to a service on another machine, so use the host:port that answers from there." /></label>
           <label>Ingress container <span className="pc">(the tunnel/proxy/wg container, if in docker)</span>
             <input value={f.provider_container} onChange={set('provider_container')} placeholder="cloudflare_tunnel" /></label>
           <label>Notes<input value={f.notes} onChange={set('notes')} placeholder="e.g. WebRTC media needs TURN — doesn't traverse the tunnel" /></label>
@@ -2710,6 +2743,23 @@ function TokensSection({ project, run, busy }) {
             {/* PER-PROVIDER SPEND-ALERT (migration 206): a USD amount — when a xell's gateway-ledger
                 spend on this provider exceeds it, that xell's hexagon shows an over-budget indicator.
                 Empty clears the alert. Saves on blur / Enter. */}
+            {/* A TOOL credential (expo) or infra credential (github) runs no zee: no spend alert for it;
+                say instead where it goes — the vendor var every cage of this project is given. */}
+            {p.cage_env && (
+              <span className="pc" data-testid={`provider-cage-env-${p.provider}`}
+                    title="Every cage of this project carries this token under this variable, so the vendor's CLI authenticates without a prompt.">
+                → cages as <span className="mono">{p.cage_env}</span>
+              </span>
+            )}
+            {/* An INFRA credential the queenzee itself uses (cloudflare): never in a cage — every ship
+                keeps the prod tunnel container running with it (lib/cloudflare-tunnel.js). */}
+            {p.prod_tunnel && (
+              <span className="pc" data-testid={`provider-prod-tunnel-${p.provider}`}
+                    title="On every ship to production the queenzee keeps a cloudflared container running on the prod site's docker context, on the prod server's network, with the newest active token. It never enters a cage. Pause the account to stop managing it.">
+                → runs the prod tunnel on every ship
+              </span>
+            )}
+            {p.dispatch && (<>
             <span className="pc" title="When a xell's spend on this provider exceeds this amount (USD), its hexagon shows an over-budget alert.">
               alert $
             </span>
@@ -2724,6 +2774,7 @@ function TokensSection({ project, run, busy }) {
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }}
               data-testid={`provider-alert-${p.provider}`}
             />
+            </>)}
             <button type="button" className="ghost"
                     onClick={() => { setOpen(open === p.provider ? null : p.provider); setPaste(''); setLabel(''); }}>
               {open === p.provider ? '▾ cancel' : p.connected ? '＋ add another account' : '＋ connect'}

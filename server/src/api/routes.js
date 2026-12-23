@@ -8,6 +8,7 @@ import { getTimeline, getDiffs } from '../lib/timeline.js';
 import { deliveryTelemetry } from '../lib/delivery-telemetry.js';
 import { xellPatch, landRequestPatch, xourcePatch } from '../lib/diffview.js';
 import { recentLogs, logline } from '../lib/logbus.js';
+import { ensureProdTunnel, prodTunnelStatus } from '../lib/cloudflare-tunnel.js';
 import { listCxellDir, readCxellFile, downloadCxellFile, contentDisposition } from '../lib/cxell-fs.js';
 import { listContainerDir, readContainerFile, downloadContainerFile } from '../lib/container-fs.js';
 import { bus, broadcast, activityFanout } from '../lib/events.js';
@@ -39,12 +40,12 @@ import {
   requireInfra, infraReadiness, infraProof, infraBootstrapPlan, infraBootstrap,
   infraSettings, infraPropose, decideInfraRequest, buildMedicDispatchBrief, selfProjectId,
 } from '../lib/infra-medic.js';
-import { attachDeviceXhip, detachDeviceXhip, registerPhysicalDevice, provisionAdbHost, listUsbDevices, discoverUsbDevices, listAdbDevices } from '../lib/devices.js';
+import { attachDeviceXhip, detachDeviceXhip, registerPhysicalDevice, provisionAdbHost, listUsbDevices, discoverUsbDevices, listAdbDevices, adbShareScript } from '../lib/devices.js';
 import { emitXellEnv } from '../lib/provision.js';
 import { revealXellWorktree } from '../lib/reveal.js';
 import { reapXell, purgeDevXells } from '../queenzee/reaper.js';
 import { clearXellQuarantine } from '../lib/xell-quarantine.js';
-import { attachXellDb, dbAccessForCwd, DB_MODES } from '../lib/xell-db.js';
+import { attachXellDb, dbAccessForCwd, xellDbState, DB_MODES } from '../lib/xell-db.js';
 import { attachProdStack, detachProdStack, prodStackStatus } from '../lib/xell-prod.js';
 import { remoteAvailable } from '../lib/claude-cli.js';
 import { prodLockStatus } from '../queenzee/deploylock.js';
@@ -59,6 +60,7 @@ import { probeRemote } from '../lib/remote-git.js';
 import { listHostMounts, mountHostFolder } from '../lib/self-mount.js';
 import { config } from '../config.js';
 import { listSites, createSite, updateSite, deleteSite, listDockerContexts } from '../lib/sites.js';
+import { ingressStatusForSite } from '../lib/ingress-status.js';
 import { resolveProjectId } from '../lib/project-resolve.js';
 import { listProviderTokens, providerLimits, setProviderToken, addProviderToken, deleteProviderToken,
          deleteProviderAccount, setProviderAccountPaused, setProviderAlertAmount } from '../lib/provider-tokens.js';
@@ -980,6 +982,21 @@ router.delete('/sites/:id', async (req, res) => {
   catch (err) { res.status(409).json({ error: err.message }); }
 });
 
+// ── is this site actually reachable at the hostnames it claims? (lib/ingress-status.js) ──────
+// A site's ingress is CONFIG — a hostname typed into a form. This DIALS it: every hostname in
+// `ingress.domains` (plus `public_url`), classified against the site's own `ingress.origin_url` as
+// the control, so the one green verdict means "answered AND served the same build as production".
+// Read-only, opens no gate, never throws for an outcome: a hostname that does not resolve is a
+// verdict ('no-dns'), not a 500. The failure it exists for: "tunnel online" while no DNS record
+// points at the tunnel, and a route whose origin names a `localhost` the tunnel cannot reach.
+router.get('/sites/:id/ingress-status', async (req, res) => {
+  try {
+    const site = await one(`SELECT * FROM deploy_site WHERE id=$1`, [req.params.id]);
+    if (!site) return res.status(404).json({ error: 'site not found' });
+    res.json(await ingressStatusForSite(site));
+  } catch (err) { res.status(400).json({ error: err.message }); }
+});
+
 // ── discover & adopt a site's running stack (generalised self-onboard) ────────
 // READ-ONLY wrt docker: GET lists what is actually running on the site's context (docker ps/
 // inspect only); POST models a human-chosen subset as that site's prod inventory and links each
@@ -1009,6 +1026,26 @@ router.get('/projects/:id/tokens', async (req, res) => {
 router.get('/projects/:id/provider-limits', async (req, res) => {
   try { res.json({ ok: true, project_id: req.params.id, providers: await providerLimits(req.params.id) }); }
   catch (err) { res.status(503).json({ error: `provider limits unavailable: ${err.message}` }); }
+});
+// IS THE PROD CLOUDFLARE TUNNEL ONLINE? (lib/cloudflare-tunnel.js prodTunnelStatus) — the console's
+// status-line chip polls this. Read-only: docker inspect + a log tail of the tunnel container, cached
+// server-side for 20s. Never 5xx on a docker fault — that IS a verdict (state 'unknown').
+router.get('/projects/:id/tunnel-status', async (req, res) => {
+  try { res.json(await prodTunnelStatus(await resolveProjectParam(req.params.id), { fresh: req.query.fresh === '1' })); }
+  catch (err) { res.status(projectErrorStatus(err)).json({ error: err.message }); }
+});
+// START / REPAIR IT NOW — the same ensureProdTunnel step every ship runs, on a human's click in the
+// console (the chip's ↻ when a configured tunnel is not online), so testing a token does not need a
+// deploy. Idempotent: a healthy tunnel is KEPT, a foreign same-named container is never touched, and
+// SHIP_MODE=simulate (every nested queenzee) plans only. Answers the step plus a FRESH status.
+router.post('/projects/:id/tunnel-start', async (req, res) => {
+  try {
+    const projectId = await resolveProjectParam(req.params.id);
+    const project = await one('SELECT * FROM project WHERE id=$1', [projectId]);
+    const step = await ensureProdTunnel(project, null, { mode: process.env.SHIP_MODE === 'simulate' ? 'simulate' : 'real' });
+    logline('tunnel', `${project.name}: ${step.method}${step.container ? ` ${step.container}` : ''}${step.error ? ` — ${step.error}` : ''} (console)`);
+    res.json({ step, status: await prodTunnelStatus(projectId, { fresh: true }) });
+  } catch (err) { res.status(projectErrorStatus(err)).json({ error: err.message }); }
 });
 router.post('/projects/:id/tokens', async (req, res) => {
   try {
@@ -1456,6 +1493,14 @@ router.post('/xell/dispatch', requireQueenzeeLoops, async (req, res) => {
 // Re-point a xell's database: { coupling: db-shared-dev|db-clone|db-shared-prod|db-isolated,
 // container: <name|id>, dump: <snapshot id|'latest'> }. db-shared-prod is LIVE production;
 // db-clone cuts the xell its own database inside the shared dev postgres (seconds, template copy).
+// The console's bind/re-bind control (web/src/XellDatabase.jsx) posts only DEV_DB_MODES here; the
+// prod couplings stay reachable through their own gated paths and are never offered beside a dev
+// binding. The read below is what that control opens on: the binding as it stands NOW, plus any of
+// the three ways a xell can have lost its dev database.
+router.get('/xells/:id/db', async (req, res) => {
+  try { res.json(await xellDbState(req.params.id)); }
+  catch (err) { res.status(400).json({ error: err.message }); }
+});
 router.post('/xells/:id/db', requireQueenzeeLoops, async (req, res) => {
   try { res.json(await attachXellDb(req.params.id, req.body || {})); }
   catch (err) { res.status(400).json({ error: err.message }); }
@@ -1880,9 +1925,23 @@ router.get('/machines/:id/usb-devices', async (req, res) => {
 // List the adb devices a machine can SEE (adb-host container's USB phones, else the host adb server's
 // network-connected phones), each tagged net|usb and marked whether it's already registered for the
 // project — the dashboard's "list adb devices" action with a Register button per device.
+// ?server=host:port scans a NAMED adb server over the adb protocol instead (the wizard's "via shared
+// adb server" scan — the operator's own PC running the share script, or an adb-host).
 router.get('/machines/:id/adb-devices', async (req, res) => {
-  try { res.json(await listAdbDevices(req.params.id, { projectId: req.query.project || null })); }
+  try { res.json(await listAdbDevices(req.params.id, { projectId: req.query.project || null, server: req.query.server || null })); }
   catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+// The downloadable SETUP SCRIPT that turns the operator's PC into a shared adb server for this machine
+// (?os=windows → .bat, else .sh; ?port= overrides 5037). Plain text, served as an attachment; the
+// address cages will dial is baked in, so the human never has to know what host.docker.internal is.
+router.get('/machines/:id/adb-share-script', async (req, res) => {
+  try {
+    const s = await adbShareScript(req.params.id, { os: req.query.os || 'linux', port: req.query.port || undefined });
+    res.setHeader('Content-Type', s.contentType + '; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${s.filename}"`);
+    res.send(s.body);
+  } catch (err) { res.status(400).json({ error: err.message }); }
 });
 // Attach (or ?action=detach) a device to a xell by id — the dashboard's "attach device" button.
 router.post('/xells/:id/device', requireQueenzeeLoops, async (req, res) => {
@@ -2437,7 +2496,7 @@ router.get('/xell/self/build/status', async (req, res) => {
 // a throwaway device to run your own app. `zee device` maps here.
 router.post('/xell/self/device', requireQueenzeeLoops, async (req, res) => {
   try { const x = await resolveSelf(req, res); if (!x) return;
-    res.json(await selfDevice(x, { action: req.body?.action || 'attach', kind: req.body?.kind || null })); }
+    res.json(await selfDevice(x, { action: req.body?.action || 'attach', kind: req.body?.kind || null, use: req.body?.use || null })); }
   catch (err) { res.status(400).json({ error: err.message }); }
 });
 

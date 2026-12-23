@@ -58,7 +58,7 @@ import { setTend, tendState, tendNudge, setHint, hintOpen, pingWorking, briefRea
 import { markZeeTurn, claimZeeTurn } from '../lib/turn-record.js';
 import { startTurn, endTurn } from '../lib/turn-ledger.js';
 import { appendExecutionEvent } from '../lib/execution-events.js';
-import { attachDeviceXhip, detachDeviceXhip, deviceForXell, deviceLoop } from '../lib/devices.js';
+import { attachDeviceXhip, detachDeviceXhip, deviceForXell, deviceLoop, listProjectDevices } from '../lib/devices.js';
 import { isManager, refuseForManager, crewFor, workerOf, postMessage, inboxFor, suggestDone,
          invalidateCrewDiff,
          notifyManagerOfSwap, notifyManagerOfHalfSwap, deliveryReceipt,
@@ -1836,7 +1836,17 @@ export async function selfBuild(xell, { role = null, hot = false } = {}) {
 // your own app is the same class of act as `zee build` — building your own test target needs no
 // human. `attach` stands up (or links) a device and hands back the adb address + the exact
 // build→install→run→screenshot loop; `detach` gives it back; `status` reports the current one.
-export async function selfDevice(xell, { action = 'attach', kind = null } = {}) {
+export async function selfDevice(xell, { action = 'attach', kind = null, use = null } = {}) {
+  if (action === 'list') {
+    // DETECT: what is registered for this project, what is ready, who holds what — read before attach.
+    const [attached, devices] = await Promise.all([deviceForXell(xell.id), listProjectDevices(xell.project_id)]);
+    const ready = devices.filter((d) => d.ready && d.free);
+    return { ok: true, attached: attached || null, devices,
+      message: !devices.length
+        ? 'No device is registered for this project. A human registers a phone in the console (Machines → 📱 devices → ＋ phone); an emulator needs a can_device machine.'
+        : `${devices.length} registered device(s): ${devices.map((d) => `${d.serial} [${d.transport}, ${d.health}${d.in_use_by ? `, in use by ${d.in_use_by}` : ', free'}]`).join('; ')}. `
+          + (attached ? `You hold ${attached.serial}.` : ready.length ? `\`zee device\` takes ${ready[0].serial}; \`zee device --use <serial>\` picks one.` : 'None is both free and up right now.') };
+  }
   if (action === 'detach') {
     const r = await detachDeviceXhip(xell.id);
     return { ok: true, ...r, message: r.detached
@@ -1849,16 +1859,17 @@ export async function selfDevice(xell, { action = 'attach', kind = null } = {}) 
              : { ok: true, attached: false, message: 'No device attached. Run `zee device` to attach one.' };
   }
   // attach (default)
-  const r = await attachDeviceXhip(xell.id, { kind });
+  const r = await attachDeviceXhip(xell.id, { kind, use });
   const loop = deviceLoop(r.device);
   return {
     ok: true, ...r, loop,
     message: r.already
-      ? `You already have a device (${r.device.name}). Reachable at adb ${r.device.adb}${r.device.viewer_url ? `, viewer ${r.device.viewer_url}` : ''}.`
+      ? `You already have a device (${r.device.name}). Connect: ${r.device.connect}${r.device.viewer_url ? `, viewer ${r.device.viewer_url}` : ''}.`
       : `Device ATTACHED (${r.device.kind}, ${r.device.name}). Connect with \`${loop.connect}\`, then build → install → launch → screenshot. `
         + `${r.device.kind === 'emulator' ? 'It boots Android in ~30-60s; run `adb wait-for-device` after connecting. ' : ''}`
         + `${r.device.viewer_url ? `A human can watch the screen live at ${r.device.viewer_url}. ` : ''}`
-        + 'It is torn down with this xell.',
+        + (r.device.kind === 'emulator' ? 'It is torn down with this xell.' : `It is a SHARED phone (health ${r.device.health}) — uninstall your app when done; \`zee device --detach\` gives it back.`)
+        + (r.health_note ? ` ⚠ ${r.health_note}` : ''),
   };
 }
 

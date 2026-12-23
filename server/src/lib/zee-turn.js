@@ -48,6 +48,13 @@ export const MID_TURN_STATUSES = ['spawning', 'online', 'working'];
 //   6. TURN ENDED → RESUMED. The message becomes the prompt of a resumed session — the same door a
 //      landing approval comes through, and the only one whose turn the queenzee starts, records and
 //      watches end.
+//   6b. …UNLESS A HUMAN IS WATCHING THE PANE (paneWatched: a dashboard terminal is attached to the
+//      cage's tmux session right now). Then the interactive `claude --resume` in that pane IS the
+//      session, and the human is looking at it. A background resume would run a SECOND copy of the
+//      same session that the pane never shows — the human sees nothing happen ("messaging does not
+//      work while the terminal is open", reported 2026-11-26), and the two copies of one session
+//      drift apart. So the message is TYPED into the pane they are watching, where it is answered
+//      in front of them. Closing the terminal detaches the client and the resume path returns.
 //   7. …UNLESS THE SESSION CANNOT BE RE-INVOKED (a runtime with no resume verb, or no session id
 //      captured), in which case the keystroke path is the only door left: TYPED into the interactive
 //      session zee-attach.sh puts in the pane. Best-effort by contract, and reported as what it is.
@@ -62,6 +69,7 @@ export function decideMessageDelivery({
   xellStatus = null,
   runtimeResumable = false,
   sessionResumable = false,
+  paneWatched = false,
 } = {}) {
   if (!present) return { delivery: 'none', reason: 'no cxell zee for this xell (nothing to message)' };
   if (decommissioned) {
@@ -78,6 +86,11 @@ export function decideMessageDelivery({
     return { delivery: 'queued',
              reason: 'the zee is MID-TURN — its pane is a read-only feed, so the message is queued in '
                + 'the cxell and typed into its session the moment the turn ends' };
+  }
+  if (paneWatched) {
+    return { delivery: 'typed',
+             reason: 'a terminal is OPEN on this zee — typing into the interactive session that terminal is '
+               + 'showing, rather than resuming a second, hidden copy of the same session' };
   }
   if (!runtimeResumable) {
     return { delivery: 'typed',

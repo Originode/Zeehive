@@ -7,6 +7,7 @@ import { broadcast } from '../lib/events.js';
 import { logline } from '../lib/logbus.js';
 import { dockerPs, stopAndRemoveContainer, removeImage } from '../lib/docker.js';
 import { deviceBootState } from '../lib/devices.js';
+import { probeSharedDevice } from '../lib/adb-protocol.js';
 import { machineDbHost } from '../lib/machines.js';
 import { derivedTcpDsn } from '../lib/xell-db.js';
 import { config } from '../config.js';
@@ -247,13 +248,18 @@ export async function healStaleSiteHostRows() {
   // (hostless is healHostlessDbRows' shape), and a tier that machine placement actually stamps
   // (spinoff per-xell roles + the machine's shared dev db). Process-runner roles have
   // docker_ctx NULL and never join; prod rows live under their prod site and are not dev work.
+  // A SHARED device row (a real phone, 035) is EXCLUDED: its host is the address a cage dials —
+  // the phone's own IP, or the PC running the shared adb server — and NOT derivable from the
+  // machine. This heal used to re-stamp it to the machine's address every tick, which silently
+  // broke every registered phone (android-device-lab-plan D2, found by the sweep check).
   const stale = await q(
     `SELECT c.id, c.role, c.docker_ctx, c.host, c.host_port, c.url, c.conn_ref, c.project_id
        FROM container c
        JOIN machine m ON m.docker_ctx = c.docker_ctx
       WHERE c.docker_ctx IS NOT NULL
         AND c.tier IN ('spinoff','dev')
-        AND c.host IS NOT NULL`);
+        AND c.host IS NOT NULL
+        AND NOT (c.role = 'device' AND c.isolation = 'shared')`);
   let healed = 0;
   for (const c of stale) {
     const [machine, project] = await Promise.all([
@@ -398,7 +404,7 @@ export async function checkContainers() {
   // token = what the compose labels carry, mirroring lib/manifest.js sanitizeName).
   const containers = await q(
     `SELECT c.id, c.name, c.docker_ctx, c.health, c.role, c.isolation, c.tier, c.project_id,
-            c.host_port, c.internal_port, c.conn_ref, c.url,
+            c.host, c.host_port, c.internal_port, c.conn_ref, c.url,
             lower(regexp_replace(p.name, '[^a-zA-Z0-9]', '', 'g')) AS project_token,
             x.slug AS xell_slug
        FROM container c
@@ -426,7 +432,13 @@ export async function checkContainers() {
     if (c.health === 'building') { busy++; continue; }
     const ps = psByCtx[c.docker_ctx];
     let health;
-    if (ps == null) health = 'unknown';                 // unreachable daemon — don't claim 'down'
+    if (c.role === 'device' && c.isolation === 'shared') {
+      // A SHARED device (035) is a real PHONE modeled as a row — there is no container for `docker
+      // ps` to find, so the generic path below read 'down' forever (android-device-lab-plan D2). Ask
+      // what adb would: the shared adb server it sits behind (conn_ref 'usb:<serial>'), or the
+      // phone's own adbd port (a direct net row). 'unknown' when the probe itself cannot be made.
+      health = await probeSharedDevice(c).catch(() => 'unknown');
+    } else if (ps == null) health = 'unknown';          // unreachable daemon — don't claim 'down'
     else {
       const state = matchState(ps, c);
       health = state == null ? 'down' : toHealth(state);

@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { decideLanding, withdrawLanding } from './api.js';
 import { showConfirm } from './Dialog.jsx';
 import { showDiff } from './DiffViewer.jsx';
+import XellLink from './XellLink.jsx';
 
 const shortSha = (s) => (s ? s.slice(0, 10) : '—');
 const ago = (ts) => {
@@ -38,7 +39,7 @@ function ApproachQueue({ queue }) {
         {queue.map((h) => (
           <li key={h.id}>
             <span className="land-queue-pos" title="position in the holding pattern">#{h.position}</span>
-            <b>{h.xell_slug || 'unknown xell'}</b>
+            <XellLink id={h.xell_id} slug={h.xell_slug} />
             <span className="land-queue-sha"><code>{shortSha(h.new_sha)}</code></span>
             <span className="land-queue-commits">
               {h.commit_count ?? 0} commit{h.commit_count === 1 ? '' : 's'} waiting
@@ -144,7 +145,7 @@ export function LandCard({ req, onDone, onDismiss, queue = req.queue }) {
           {open ? '▾' : '▸'}
         </button>
         <span className="land-what">
-          <b>{req.xell_slug || 'unknown xell'}</b> wants to land onto{' '}
+          <XellLink id={req.xell_id} slug={req.xell_slug} /> wants to land onto{' '}
           <b>{(req.ref || '').replace('refs/heads/', '')}</b>
         </span>
         {/* Dismiss hides a receipt DURABLY (the server records it — reloads keep it hidden); it

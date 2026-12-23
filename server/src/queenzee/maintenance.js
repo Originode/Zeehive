@@ -1926,64 +1926,202 @@ export async function sweepSessionEvents({ olderThanDays = config.sessionEventRe
   }
 }
 
+// ── THE BACKUP SCHEDULER — its own background job, owing nothing to a console being open ──────────
+// The complaint that produced this: "backups only happen when I have a client online, i.e. when I am
+// active". Nothing on the CLIENT ever started a scheduled backup (only "Back up now" does) — but the
+// schedule used to ride inside the general maintenance tick, and that coupling was fragile in three
+// ways that ALL read as "it only works while someone is around":
+//
+//   1. ONE try around EVERY project. A throw anywhere — one project's backupProd (an unwritable
+//      backup_dir, a refused context), its stale-xell refresh — abandoned the rest of the loop, so
+//      every project after it in the list never got its backup decided, on every tick, until a human
+//      noticed and fixed the first one.
+//   2. A 'running' row is never due, at ANY age (backup-schedule.js, deliberately). So a job wedged
+//      somewhere no timeout reaches left its row 'running' forever, and the ONLY thing that cleared it
+//      was reconcileInterruptedJobs — at BOOT. The queenzee restarts when a human ships, so backups
+//      resumed exactly when the human was active again.
+//   3. Overlapping ticks. setInterval fires every minute whatever the previous tick is still doing; a
+//      slow tick (a remote context timing out) and the next one could both decide "due" and race
+//      backupProd's non-atomic "is one running?" check.
+//
+// So the backup decision is now a DEDICATED loop: it runs once right after the boot reconcile, then
+// every BACKUP_TICK_MS; each project is decided in its OWN try (one project's fault is logged and
+// the rest still back up); a pass never overlaps the previous one; and a 'running' row older than
+// BACKUP_STRANDED_MS — far beyond every timeout a live job can hit — is failed IN PLACE, so the retry
+// schedule takes over without waiting for a restart. Its start/failure lines also go to STDOUT (not
+// only the console's log ring), so `docker logs` / `zee prod-logs` can prove a backup ran unattended.
+export const BACKUP_TICK_MS = (() => {
+  const v = Number(process.env.BACKUP_TICK_MS);
+  return Number.isFinite(v) && v >= 1000 ? v : 60000;
+})();
+// 6 hours by default: double the 3-hour dump ceiling (STREAM_TIMEOUT_CEILING_MS), which already
+// dominates the remaining bounded phases (pg_restore --list 10 min, row counts 2 min). A row still
+// 'running' past this is not a slow backup, it is one whose job is gone or wedged.
+export const BACKUP_STRANDED_MS = (() => {
+  const v = Number(process.env.BACKUP_STRANDED_MS);
+  return Number.isFinite(v) && v > 0 ? v : 2 * STREAM_TIMEOUT_CEILING_MS;
+})();
+
+// Fail every prod backup row still 'running' after strandedMs. Its job is gone (or wedged in an await
+// no timeout reaches); leaving the row 'running' would hold the schedule until the next restart. The
+// row is marked failed — which the retry schedule then treats like any failure (sooner, backing off)
+// — and its prod db container's busy flag is cleared. The partial file is NOT removed here: a wedged
+// job could in principle still hold it, and housekeeping never counts a failed row anyway.
+// Returns the rows it failed. Exported for the test.
+export async function reapStrandedBackups({ now = Date.now(), strandedMs = BACKUP_STRANDED_MS, projectIds = null } = {}) {
+  const cutoff = new Date(Number(now) - strandedMs).toISOString();
+  const rows = await q(
+    `UPDATE db_snapshot
+        SET status='failed', error=COALESCE(error, $2)
+      WHERE source='prod' AND status='running' AND taken_at < $1::timestamptz
+        AND ($3::uuid[] IS NULL OR project_id = ANY($3::uuid[]))
+      RETURNING *`,
+    [cutoff, `stranded: still 'running' after ${Math.round(strandedMs / 60000)} min, past every timeout a live `
+      + 'backup can hit — failed by the backup scheduler so the retry schedule can take over', projectIds]);
+  for (const r of rows) {
+    await q(`UPDATE container SET busy_since=NULL, busy_op=NULL
+              WHERE project_id=$1 AND role='db' AND tier='prod' AND busy_op='backup'`, [r.project_id]);
+    broadcast('task', { kind: 'db_snapshot', snap: r });
+    const line = `backup ${r.id} was STRANDED 'running' since ${new Date(r.taken_at).toISOString()} — marked failed; `
+      + 'the retry schedule takes it from here';
+    logline('maint', line);
+    console.warn(`[backup] ${line}`);
+  }
+  return rows;
+}
+
+// What the scheduler last SAID per project, so a held lock / a retry window / a pause / a fault logs
+// once per transition rather than once a minute — plus the no-overlap flag.
+export function newBackupSchedulerState() {
+  return { deferred: new Map(), saidRetry: new Map(), saidPaused: new Map(), saidError: new Map(), inFlight: false, inFlightSince: 0 };
+}
+
+// Decide ONE project: start its backup if due and prod is free, else say why not (once). A throw is
+// the caller's to contain — that is the whole point of deciding one project at a time.
+async function decideProjectBackup(p, state, now) {
+  const d = await backupDue(p.id, now);
+  const isPaused = d.kind === 'paused';
+  if (isPaused && !state.saidPaused.get(p.id)) {
+    state.saidPaused.set(p.id, true);
+    logline('maint', `prod backup PAUSED — ${d.reason}`);
+  } else if (!isPaused && state.saidPaused.delete(p.id)) {
+    logline('maint', 'prod backup resumed — running on its normal schedule again');
+  }
+  if (!d.due) {
+    if (d.kind === 'retry' && state.saidRetry.get(p.id) !== d.dueAt) {
+      // Not due YET, but a retry is scheduled — say it ONCE per schedule, so an operator watching
+      // the terminal can see the backoff working instead of silence.
+      state.saidRetry.set(p.id, d.dueAt);
+      logline('maint', `prod backup will RETRY in ${Math.ceil(d.waitSec / 60)} min — ${d.reason}`);
+    }
+    return { project_id: p.id, action: isPaused ? 'paused' : 'not-due', kind: d.kind, reason: d.reason };
+  }
+  const busy = await prodBusyReason(p.id);
+  if (busy) {
+    if (state.deferred.get(p.id) !== busy) {
+      state.deferred.set(p.id, busy);
+      logline('maint', `prod backup DEFERRED — ${busy}. It runs on the first tick after prod is released.`);
+    }
+    return { project_id: p.id, action: 'deferred', kind: d.kind, reason: busy };
+  }
+  if (state.deferred.delete(p.id)) logline('maint', 'prod is free again — running the deferred backup now');
+  // A RETRY says so, and says which attempt it is: the whole point of #26 is that a failure brings
+  // the next attempt forward, and that has to be visible when it happens.
+  if (d.kind === 'retry') logline('maint', `prod backup RETRY — ${d.reason}`);
+  state.saidRetry.delete(p.id);
+  try {
+    const snap = await backupProd(p.id);   // starts the async job; returns the 'running' row now
+    console.log(`[backup] scheduled ${d.kind} backup started for ${p.name || p.id} (${snap.id}) — ${d.reason}`);
+    return { project_id: p.id, action: 'started', kind: d.kind, snapshot_id: snap.id, reason: d.reason };
+  } catch (e) {
+    if (/already running/.test(e.message)) return { project_id: p.id, action: 'not-due', kind: 'running', reason: e.message };
+    throw e;
+  }
+}
+
+// A pass is DB reads plus backupProd's INSERT (the dump itself is fire-and-forget), so it takes
+// seconds. One still "in flight" after this long is wedged on an await that will never settle, and
+// must not hold the scheduler hostage — the next pass runs anyway, and says so.
+export const BACKUP_PASS_WEDGED_MS = 10 * 60 * 1000;
+
+// ONE pass of the backup scheduler over every project (or only `projectIds` — the test's scope).
+// Never throws and never overlaps itself: a pass still in flight makes the next one a no-op
+// ({ skipped: 'in-flight' }) — unless that pass is wedged (BACKUP_PASS_WEDGED_MS). Each project is decided in its own try, so one project's fault is
+// reported (once per distinct message) and every other project still gets its backup.
+export async function backupSchedulerTick(state = newBackupSchedulerState(), { now = Date.now(), projectIds = null } = {}) {
+  if (state.inFlight) {
+    if (Date.now() - state.inFlightSince < BACKUP_PASS_WEDGED_MS) return { skipped: 'in-flight', results: [] };
+    console.error(`[backup] the previous scheduler pass has been in flight ${Math.round((Date.now() - state.inFlightSince) / 60000)} min — treating it as wedged and running a fresh pass`);
+  }
+  state.inFlight = true;
+  const since = state.inFlightSince = Date.now();
+  const results = [];
+  try {
+    try { await reapStrandedBackups({ now, projectIds }); }
+    catch (e) { console.error('[backup] stranded-row reap failed (scheduling continues):', e.message); }
+    let projects;
+    try {
+      projects = await q(`SELECT id, name FROM project WHERE ($1::uuid[] IS NULL OR id = ANY($1::uuid[]))
+                          ORDER BY created_at`, [projectIds]);
+    } catch (e) {
+      console.error('[backup] could not list projects this tick:', e.message);
+      return { results };
+    }
+    for (const p of projects) {
+      try {
+        results.push(await decideProjectBackup(p, state, now));
+        state.saidError.delete(p.id);
+      } catch (e) {
+        results.push({ project_id: p.id, action: 'error', reason: e.message });
+        if (state.saidError.get(p.id) !== e.message) {
+          state.saidError.set(p.id, e.message);
+          logline('maint', `prod backup for ${p.name || p.id} could not be scheduled — ${e.message}`);
+          console.error(`[backup] ${p.name || p.id}: could not schedule — ${e.message}`);
+        }
+      }
+    }
+    return { results };
+  } finally {
+    // Only the pass that owns the flag releases it — a wedged pass waking late must not clear the
+    // flag of the fresh pass that superseded it.
+    if (state.inFlightSince === since) state.inFlight = false;
+  }
+}
+
+// Arm the dedicated backup loop. The first pass runs as soon as `after` settles (the boot reconcile —
+// it fails the previous process's 'running' rows, and a pass racing it could start a backup whose
+// fresh row the reconcile would then mark failed), then every BACKUP_TICK_MS.
+export function startBackupScheduler({ after = Promise.resolve() } = {}) {
+  const state = newBackupSchedulerState();
+  const tick = () => backupSchedulerTick(state).catch((e) => console.error('[backup]', e.message));
+  console.log(`[queenzee] backup scheduler armed (mode=${MODE}, tick=${BACKUP_TICK_MS}ms, stranded after `
+    + `${Math.round(BACKUP_STRANDED_MS / 60000)} min) — runs whether or not a console is open`);
+  const timer = setInterval(tick, BACKUP_TICK_MS);
+  Promise.resolve(after).catch(() => {}).then(tick);
+  return timer;
+}
+
 export function startMaintenance() {
-  reconcileInterruptedJobs().catch((e) => console.error('[maintenance] reconcile', e.message));
+  const reconciled = reconcileInterruptedJobs().catch((e) => console.error('[maintenance] reconcile', e.message));
   if (process.env.MAINTENANCE_ENABLED !== 'true') {
     console.log('[queenzee] maintenance scheduler idle (set MAINTENANCE_ENABLED=true to arm)');
     return null;
   }
   console.log(`[queenzee] maintenance scheduler armed (mode=${MODE}, tick=${config.maintTickMs}ms)`);
-  // Deferral memory: reason we last logged per project, so a held lock logs ONCE when the
-  // deferral starts and once when prod frees up — not every 60s tick in between.
-  const deferred = new Map();
-  // What we last SAID about a retry, per project, so a 10-minute retry window does not print a line
-  // every 60-second tick. Log noise is the same disease as alert noise, one screen down.
-  const saidRetry = new Map();
-  // Whether a project is currently PAUSED, per our own logs — so the pause/resume transition says
-  // exactly one line each way, not a line every tick.
-  const saidPaused = new Map();
+  // Backups are decided by their OWN loop (startBackupScheduler above); this tick keeps the rest.
+  startBackupScheduler({ after: reconciled });
   const tick = async () => {
+    let projects = [];
+    try { projects = await q(`SELECT id FROM project`); }
+    catch (e) { console.error('[maintenance]', e.message); }
+    for (const p of projects) {
+      // Alerting runs on EVERY tick, not only when a backup is due: the whole failure was that
+      // nothing spoke while nothing was happening. It never throws and never touches the dump.
+      await checkBackupFreshness(p.id);
+      // Per project, so one project's refresh fault cannot starve the others.
+      await refreshStaleXellDbs(p.id).catch((e) => console.error('[maintenance] refresh', e.message));
+    }
     try {
-      const projects = await q(`SELECT id FROM project`);
-      for (const p of projects) {
-        const d = await backupDue(p.id);
-        const wasPaused = saidPaused.get(p.id);
-        const isPaused = d.kind === 'paused';
-        if (isPaused && !wasPaused) {
-          saidPaused.set(p.id, true);
-          logline('maint', `prod backup PAUSED — ${d.reason}`);
-        } else if (!isPaused && wasPaused) {
-          saidPaused.delete(p.id);
-          logline('maint', 'prod backup resumed — running on its normal schedule again');
-        }
-        if (d.due) {
-          const busy = await prodBusyReason(p.id);
-          if (busy) {
-            if (deferred.get(p.id) !== busy) {
-              deferred.set(p.id, busy);
-              logline('maint', `prod backup DEFERRED — ${busy}. It runs on the first tick after prod is released.`);
-            }
-          } else {
-            if (deferred.delete(p.id)) logline('maint', 'prod is free again — running the deferred backup now');
-            // A RETRY says so, and says which attempt it is: the whole point of #26 is that a failure
-            // brings the next attempt forward, and that has to be visible when it happens.
-            if (d.kind === 'retry') logline('maint', `prod backup RETRY — ${d.reason}`);
-            saidRetry.delete(p.id);
-            await backupProd(p.id).catch((e) => {   // starts an async job; may no-op if one runs
-              if (!/already running/.test(e.message)) throw e;
-            });
-          }
-        } else if (d.kind === 'retry' && saidRetry.get(p.id) !== d.dueAt) {
-          // Not due YET, but a retry is scheduled — say it ONCE per schedule, so an operator watching
-          // the terminal can see the backoff working instead of silence.
-          saidRetry.set(p.id, d.dueAt);
-          logline('maint', `prod backup will RETRY in ${Math.ceil(d.waitSec / 60)} min — ${d.reason}`);
-        }
-        // Alerting runs on EVERY tick, not only when a backup is due: the whole failure was that
-        // nothing spoke while nothing was happening. It never throws and never touches the dump.
-        await checkBackupFreshness(p.id);
-        await refreshStaleXellDbs(p.id);
-      }
       // The gateway BODY sweep is global (not per-project): delete bodies older than 14 days.
       // Never throws — a sweep failure logs and moves on.
       await sweepGatewayBodies();
@@ -1992,6 +2130,5 @@ export function startMaintenance() {
       await sweepSessionEvents();
     } catch (e) { console.error('[maintenance]', e.message); }
   };
-  // Short tick; each project backs up only when its interval has elapsed (backupDue).
   return setInterval(tick, config.maintTickMs);
 }
